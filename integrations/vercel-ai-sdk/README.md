@@ -60,3 +60,10 @@ npm run build       # ESM + CJS + .d.ts into dist/
 npx tsc --noEmit
 npm test            # live tests run when target/{release,debug}/hypergraph-server exists
 ```
+
+## License Scope
+
+This package (`@temporal-hypergraph/sdk`) is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+
+The Temporal Hypergraph Engine server (`grpc-server` / Docker image) and the native engine binary (`hypergraph-engine-native`) remain under the repository root license, [SSPL-1.0](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/LICENSE).
+

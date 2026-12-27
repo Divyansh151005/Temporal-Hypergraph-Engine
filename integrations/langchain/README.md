@@ -71,3 +71,10 @@ store.similarity_search("Beta CEO", seed_entities=["org:acme"], k_hops=3)
 cargo build --release -p grpc-server   # for the live tests; they skip otherwise
 pytest integrations/langchain
 ```
+
+## License Scope
+
+This package (`langchain-hypergraph`) is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+
+The Temporal Hypergraph Engine server (`grpc-server` / Docker image) and the native engine binary (`hypergraph-engine-native`) remain under the repository root license, [SSPL-1.0](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/LICENSE).
+

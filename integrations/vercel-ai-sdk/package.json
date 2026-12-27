@@ -2,7 +2,7 @@
   "name": "@temporal-hypergraph/sdk",
   "version": "2.0.1",
   "description": "TypeScript gRPC client and Vercel AI SDK memory for the Temporal Hypergraph Engine, a lock-free Rust temporal hypergraph database for point-in-time, multi-hop RAG",
-  "license": "SSPL-1.0",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Divyansh151005/Temporal-Hypergraph-Engine.git",
@@ -57,7 +57,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18"

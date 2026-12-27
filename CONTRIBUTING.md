@@ -36,4 +36,11 @@ The project uses [cla-assistant](https://cla-assistant.io/). When you open your 
 
 ## License
 
-The codebase is licensed under the [Server Side Public License v1](LICENSE) (SSPL-1.0), and all contributions are accepted under it. See the License section of the [README](README.md#license) for what that means in practice.
+The repository uses more than one outbound license. See [LICENSE-SCOPE.md](LICENSE-SCOPE.md).
+
+- Contributions that change only `proto/`, `integrations/python-client/`, `integrations/langchain/`, `integrations/llamaindex/`, or `integrations/vercel-ai-sdk/` are outbound under Apache-2.0, matching those directories.
+- Contributions that change the engine crates, PyO3 bindings, KV offloader, evaluation package, or other paths covered by the root [LICENSE](LICENSE) remain under SSPL-1.0.
+
+The Contributor License Agreement above still applies. Its existing grant is unchanged: you retain copyright, and you grant the project a perpetual, irrevocable license to use, modify, distribute, and sublicense the contribution so the project can maintain dual licensing of the SSPL core (SSPL-1.0 alongside commercial licenses). This file does not restate or replace the CLA text hosted by cla-assistant. A lawyer should review how that grant interacts with Apache-2.0 outbound licensing for the client directories.
+
+See the Licensing section of the [README](README.md#licensing-and-commercial-use) for what the current licenses mean in practice.

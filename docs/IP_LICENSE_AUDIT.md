@@ -81,3 +81,12 @@ No registry writes (yank or deprecate) were needed or performed.
 
 1. **2.0.1 of the four Python SDKs never reached PyPI.** This is a release-pipeline problem, not a license violation. In Publish run `42826170798` (tag v2.0.1), the `publish-python-sdks` job failed with `invalid-pending-publisher: valid token, but project already exists`. The same job also failed for v2.0.0 (run `42789267840`), but with an upload-time `400 Bad Request`, after the 2.0.0 files that are now on PyPI had been published. Fix: on PyPI, add a trusted publisher on each existing project (hypergraph-client, langchain-hypergraph, llama-index-hypergraph, hypergraph-offloader) for this repository and `publish.yml`, replacing the pending publisher. Then re-run the job.
 2. When 2.0.1 (or 2.0.2) is uploaded, re-check that the Proprietary classifier appears on PyPI for all five packages.
+
+## Phase 1 addendum (2026-12-27)
+
+The 2026-11-10 findings above describe the tree and registries at that audit. They are historical. As of this Phase 1 working tree:
+
+- `proto/`, `integrations/python-client`, `integrations/langchain`, `integrations/llamaindex`, and `integrations/vercel-ai-sdk` are declared Apache-2.0, each with an Apache-2.0 `LICENSE` file.
+- The root `LICENSE`, Cargo workspace, `crates/*`, `python/hypergraph_offloader`, `python/evaluation`, the Dockerfile OCI label, and the GHCR publish label remain SSPL-1.0.
+- Already published PyPI, npm, GHCR, and GitHub release artifacts are unchanged by this working-tree edit. Relicensed client metadata reaches the registries only on a later version upload.
+- Open action 2 no longer applies to the four Apache-2.0 client packages: those manifests no longer carry a Proprietary classifier. `hypergraph-engine-native` and `hypergraph-offloader` still do.

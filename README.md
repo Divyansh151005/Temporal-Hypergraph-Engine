@@ -6,9 +6,9 @@
 
 ### Time-aware memory for LLMs that never serves a stale fact.
 
-**A lock-free, SIMD-accelerated temporal hypergraph database written in Rust,<br/>with a zero-copy KV-cache block store for vLLM.**
+**A lock-free, SIMD-accelerated temporal memory engine for AI agents, written in Rust.**
 
-[![License: SSPL-1.0](https://img.shields.io/badge/license-SSPL--1.0-blue.svg)](LICENSE)
+[![License: SSPL-1.0 / Apache-2.0](https://img.shields.io/badge/license-SSPL--1.0%20%2F%20Apache--2.0-blue.svg)](#-licensing-and-commercial-use)
 [![PyPI](https://img.shields.io/pypi/v/hypergraph-client?label=pypi%20hypergraph-client&color=3775A9&logo=pypi&logoColor=white)](https://pypi.org/project/hypergraph-client/)
 [![PyPI native](https://img.shields.io/pypi/v/hypergraph-engine-native?label=pypi%20engine-native&color=3775A9&logo=pypi&logoColor=white)](https://pypi.org/project/hypergraph-engine-native/)
 [![npm](https://img.shields.io/npm/v/@temporal-hypergraph/sdk?color=CB3837&logo=npm)](https://www.npmjs.com/package/@temporal-hypergraph/sdk)
@@ -53,11 +53,6 @@
 <b>hyperedges ingested in 85.6 s</b><br/>
 <sub>117K/s sustained, 227K/s peak, 3.2 GiB RSS</sub>
 </td>
-<td align="center">
-<h2>1,600</h2>
-<b>KV blocks restored bit-exact</b> beside vLLM<br/>
-<sub>500 generations, 0 mismatches, +0 B VRAM</sub>
-</td>
 </tr>
 </table>
 
@@ -86,7 +81,8 @@ Temporal Hypergraph Engine stores knowledge as **time-bounded N-ary hyperedges**
 | Multi-hop retrieval | ✗ | ✓ | **✓** |
 | Readers never block on writers | n/a | Lock-based | **✓ ArcSwap snapshots** |
 | In-process *and* networked access | Varies | Varies | **✓ PyO3 + gRPC** |
-| KV-cache block tier for LLM serving | ✗ | ✗ | **✓ bit-exact on CUDA** |
+
+<sub>An experimental KV-cache block tier for LLM serving is documented in [Experimental: vLLM KV-Cache Offloader](#-experimental-vllm-kv-cache-offloader). It is not part of the core temporal-memory product.</sub>
 
 ## 📊 Benchmarks
 
@@ -374,33 +370,6 @@ const facts = await client.traverse(["org:microsoft"], { kHops: 3 });
 
 For Vercel AI SDK memory middleware and tools (`@temporal-hypergraph/sdk/ai`), see the [SDK README](integrations/vercel-ai-sdk/README.md). Node.js 18+; the `ai` subpath needs Node.js 22+.
 
-### 4. vLLM KV-cache offloader
-
-```bash
-pip install hypergraph-offloader
-```
-
-```python
-import torch
-import hypergraph_engine_native as native
-from hypergraph_offloader import HypergraphKVOffloader, KvLayout
-
-layout = KvLayout(num_layers=28, block_size=16, num_heads=2, head_dim=128, dtype=torch.float16)
-engine = native.NativeHypergraphEngine("./thg-data", sync="buffered")
-offloader = HypergraphKVOffloader(engine, layout=layout)
-
-key = offloader.hash_block_tokens(range(16))             # BLAKE3 over the token prefix
-block = torch.randn(layout.shape, dtype=torch.float16, device="cuda")
-offloader.offload_kv_tensor(key, block)                  # GPU -> pinned staging -> mmap segment
-
-restored = torch.empty_like(block)
-assert offloader.prefetch_kv_block(key, restored) and torch.equal(restored, block)
-offloader.close()
-```
-
-> [!IMPORTANT]
-> Verified bit-exact on a Tesla T4 alongside vLLM. The offloader is not yet registered as a vLLM KV connector; you call it from your own serving code. Connector registration is the next milestone. Design: [docs/04-vllm-kv-offloader.txt](docs/04-vllm-kv-offloader.txt).
-
 <details>
 <summary><b>LangChain, LlamaIndex and in-process (no server) one-liners</b></summary>
 
@@ -439,8 +408,36 @@ Each integration has its own README with the full API: [Python client](integrati
 | [`hypergraph-client`](https://pypi.org/project/hypergraph-client/) | PyPI | Python gRPC client (sync and async) |
 | [`langchain-hypergraph`](https://pypi.org/project/langchain-hypergraph/) | PyPI | LangChain chat memory and vector store |
 | [`llama-index-hypergraph`](https://pypi.org/project/llama-index-hypergraph/) | PyPI | LlamaIndex retriever and chat memory |
-| [`hypergraph-offloader`](https://pypi.org/project/hypergraph-offloader/) | PyPI | KV-cache block offloader for PyTorch and vLLM |
+| [`hypergraph-offloader`](https://pypi.org/project/hypergraph-offloader/) | PyPI | Experimental KV-cache block offloader for PyTorch and vLLM |
 | [`@temporal-hypergraph/sdk`](https://www.npmjs.com/package/@temporal-hypergraph/sdk) | npm | TypeScript client and Vercel AI SDK memory |
+
+## 🧪 Experimental: vLLM KV-Cache Offloader
+
+This path is experimental. The core product is temporal memory for AI agents. The offloader stores and restores KV-cache blocks beside a running model; it is not yet registered as a vLLM KV connector.
+
+```bash
+pip install hypergraph-offloader
+```
+
+```python
+import torch
+import hypergraph_engine_native as native
+from hypergraph_offloader import HypergraphKVOffloader, KvLayout
+
+layout = KvLayout(num_layers=28, block_size=16, num_heads=2, head_dim=128, dtype=torch.float16)
+engine = native.NativeHypergraphEngine("./thg-data", sync="buffered")
+offloader = HypergraphKVOffloader(engine, layout=layout)
+
+key = offloader.hash_block_tokens(range(16))             # BLAKE3 over the token prefix
+block = torch.randn(layout.shape, dtype=torch.float16, device="cuda")
+offloader.offload_kv_tensor(key, block)                  # GPU -> pinned staging -> mmap segment
+
+restored = torch.empty_like(block)
+assert offloader.prefetch_kv_block(key, restored) and torch.equal(restored, block)
+offloader.close()
+```
+
+On a Tesla T4 soak of Qwen2.5-1.5B (500 generations, a 32-block offload/restore every 10), **1,600 blocks** came back bit-exact, with **+0 B VRAM** and **+0.2 MiB** anonymous heap. Resident memory grew by **+618 MiB** of file-backed pages, matching the KV data appended to the segments. The offloader is not yet registered as a vLLM KV connector; you call it from your own serving code. Connector registration is the next milestone. Design: [docs/04-vllm-kv-offloader.txt](docs/04-vllm-kv-offloader.txt).
 
 ## 🗺 Roadmap
 
@@ -461,7 +458,7 @@ Each integration has its own README with the full API: [Python client](integrati
 | [`crates/grpc-server`](crates/grpc-server) | Tonic gRPC server (`hypergraph-server`) over TCP or Unix sockets |
 | [`crates/pyo3-bindings`](crates/pyo3-bindings) | In-process Python module `hypergraph_engine_native` |
 | [`crates/vllm-kv-store`](crates/vllm-kv-store) | Content-addressed, mmap-backed store for KV-cache blocks |
-| [`python/hypergraph_offloader`](python/hypergraph_offloader) | Python KV-block offloader; verified bit-exact on CUDA alongside vLLM |
+| [`python/hypergraph_offloader`](python/hypergraph_offloader) | Experimental Python KV-block offloader; verified bit-exact on CUDA alongside vLLM |
 | [`python/evaluation`](python/evaluation) | Extraction, F1 evaluation, LLM failover router, competitor benchmark |
 | [`integrations/`](integrations) | Python client, LangChain, LlamaIndex, Vercel AI SDK |
 | [`benchmarks/`](benchmarks) | Scale, concurrency and report-generation benchmarks |
@@ -499,16 +496,18 @@ On macOS, see the [local development guide](docs/07-mac-local-development-guide.
 
 ## 📜 Licensing and commercial use
 
-Temporal Hypergraph Engine is licensed under the **[Server Side Public License, version 1](LICENSE) (SSPL-1.0)**.
+This repository is not under a single license. Directory mapping: [LICENSE-SCOPE.md](LICENSE-SCOPE.md).
 
-| | |
+| Case | Terms |
 |---|---|
-| ✅ **Personal, academic and internal enterprise use** | Free. Run, modify, embed and deploy the engine inside your own applications, products and internal systems without paying for a license. |
-| 🛡 **Cloud provider protection** | You may **not** offer the engine, or a modified version of it, to third parties as a managed or hosted service (database-as-a-service) unless you release the source code of your entire service stack under the SSPL, as Section 13 requires. That stack includes management, user-interface, API, automation, monitoring, backup and storage software. |
-| 🔁 **Distributing modified versions** | Requires making their source available under the SSPL. |
-| 🕰 **Legacy versions** | All pre-2.0.0 versions are deprecated and unsupported. Versions 1.0.1 and earlier were published under `MIT OR Apache-2.0`, and copies obtained under those terms remain available under them; 2.0.0 is the first release under the SSPL. |
+| **Client SDKs, framework adapters, and `proto/`** (`Apache-2.0`) | Free to use, embed, modify, and redistribute in open-source or commercial software. Applies to `hypergraph-client`, `langchain-hypergraph`, `llama-index-hypergraph`, `@temporal-hypergraph/sdk`, and [`proto/`](proto/). |
+| **Server (`grpc-server` / Docker) for internal use** (`SSPL-1.0`) | Free for personal, academic, and internal operational use. [Section 13](LICENSE) applies to offering the software to third parties as a managed or hosted service. SaaS products that expose direct database-as-a-service functionality, or that distribute modified versions, should review the full [`LICENSE`](LICENSE) text or request a commercial license. |
+| **Distributing / embedding `hypergraph-engine-native` (PyO3)** (`SSPL-1.0`) | The native package links the engine core directly under a copyleft license. Bundling and redistributing it inside proprietary desktop, on-prem, or appliance products triggers SSPL obligations unless licensed commercially. |
+| **Legacy `v1.0.1` and earlier** (`MIT OR Apache-2.0`) | All pre-2.0.0 versions are deprecated and unsupported. Versions 1.0.1 and earlier were published under `MIT OR Apache-2.0`, and copies obtained under those terms remain available under them; 2.0.0 is the first release under the SSPL. |
 
-The SSPL is not an OSI-approved open source license. This summary is for convenience only; the [license text](LICENSE) governs. For commercial or managed-service licensing, contact the maintainers.
+The SSPL is not an OSI-approved open source license. This summary is for convenience only; the applicable license text governs. Apache-2.0 covers the client packages and `proto/` listed above; the server, native engine, and KV offloader remain under the root [`LICENSE`](LICENSE).
+
+**Commercial & licensing inquiries.** [GitHub Discussions](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/discussions) is the contact path for general questions and commercial inquiries temporarily, until a private `licensing@` contact email is added.
 
 External contributions require a Contributor License Agreement; see [CONTRIBUTING.md](CONTRIBUTING.md#contributor-license-agreement-cla).
 
