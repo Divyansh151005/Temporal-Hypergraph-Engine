@@ -14,8 +14,19 @@ use bytemuck::{Pod, Zeroable};
 
 /// Frame magic bytes (format v2: hyperedge records carry a text summary).
 pub const WAL_MAGIC: [u8; 4] = *b"THG2";
+/// Frame magic written by v2.1.0+ (bitemporal inserts, bulk markers).
+pub const WAL_MAGIC_V3: [u8; 4] = *b"THG3";
 /// Magic of the unsupported v1 format, recognized only to refuse it.
 pub const LEGACY_WAL_MAGIC_V1: [u8; 4] = *b"THG1";
+
+/// Whether `magic` is a WAL format this engine can replay.
+pub const fn is_supported_wal_magic(magic: [u8; 4]) -> bool {
+    magic[0] == WAL_MAGIC[0]
+        && magic[1] == WAL_MAGIC[1]
+        && magic[2] == WAL_MAGIC[2]
+        && (magic[3] == WAL_MAGIC[3] || magic[3] == WAL_MAGIC_V3[3])
+}
+
 /// Size of [`WalFrameHeader`] in bytes.
 pub const WAL_HEADER_LEN: usize = 24;
 /// Upper bound on a single payload, used to reject corrupt lengths early.
@@ -35,6 +46,16 @@ pub enum OpCode {
     UpdateValidity = 4,
     /// Marks every preceding uncommitted frame as one atomic batch.
     BatchCommit = 5,
+    /// Marks a hyperedge version as no longer currently believed.
+    Supersede = 6,
+    /// Insert a bitemporal hyperedge (`THG3`).
+    InsertHyperedgeV3 = 7,
+    /// Start an exclusive bulk-load transaction.
+    BeginBulk = 8,
+    /// Commit an exclusive bulk-load transaction.
+    CommitBulk = 9,
+    /// Abort an exclusive bulk-load transaction.
+    AbortBulk = 10,
 }
 
 impl OpCode {
@@ -46,6 +67,11 @@ impl OpCode {
             3 => Some(Self::SoftDelete),
             4 => Some(Self::UpdateValidity),
             5 => Some(Self::BatchCommit),
+            6 => Some(Self::Supersede),
+            7 => Some(Self::InsertHyperedgeV3),
+            8 => Some(Self::BeginBulk),
+            9 => Some(Self::CommitBulk),
+            10 => Some(Self::AbortBulk),
             _ => None,
         }
     }
@@ -55,7 +81,7 @@ impl OpCode {
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
 pub struct WalFrameHeader {
-    /// Always [`WAL_MAGIC`].
+    /// [`WAL_MAGIC`] or [`WAL_MAGIC_V3`].
     pub magic: [u8; 4],
     /// Raw [`OpCode`].
     pub op_code: u16,
@@ -86,7 +112,7 @@ pub fn encode_frame(out: &mut Vec<u8>, op: OpCode, sequence_id: u64, payload: &[
     let payload_len = u32::try_from(payload.len()).expect("WAL payload exceeds u32::MAX");
     debug_assert!(payload_len <= MAX_PAYLOAD_LEN);
     let header = WalFrameHeader {
-        magic: WAL_MAGIC,
+        magic: WAL_MAGIC_V3,
         op_code: op as u16,
         payload_len,
         sequence_id,
@@ -184,7 +210,7 @@ impl<'a> FrameReader<'a> {
             return Err(corrupt(CorruptionKind::TruncatedHeader));
         }
         let header: WalFrameHeader = bytemuck::pod_read_unaligned(&rest[..WAL_HEADER_LEN]);
-        if header.magic != WAL_MAGIC {
+        if !is_supported_wal_magic(header.magic) {
             return Err(corrupt(CorruptionKind::BadMagic));
         }
         let op_code = header.op_code;

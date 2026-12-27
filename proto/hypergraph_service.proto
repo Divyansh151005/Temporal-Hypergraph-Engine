@@ -24,6 +24,9 @@ service HypergraphEngineService {
   rpc StreamTemporalContext (QueryTemporalRequest) returns (stream HyperedgePayload);
   rpc TraverseTemporalContext (TraverseTemporalRequest) returns (QueryTemporalResponse);
   rpc DeleteHyperedges (DeleteHyperedgesRequest) returns (DeleteHyperedgesResponse);
+  rpc BeginBulkLoad (BeginBulkLoadRequest) returns (BeginBulkLoadResponse);
+  rpc CommitBulkLoad (CommitBulkLoadRequest) returns (CommitBulkLoadResponse);
+  rpc AbortBulkLoad (AbortBulkLoadRequest) returns (AbortBulkLoadResponse);
 
   // --- vLLM KV-Cache Secondary Storage Tier RPCs ---
   rpc StoreKVBlocks (StoreKVBlocksRequest) returns (StoreKVBlocksResponse);
@@ -59,11 +62,15 @@ message HyperedgePayload {
   TemporalBoundary temporal_boundary = 5;
   float confidence_score = 6;          // In (0, 1]; 0 (unset) means 1.0 on insert
   bytes embedding_raw = 7;             // Packed raw f32 array bytes (little-endian)
+  optional int64 recorded_at_ns = 8;   // Server-assigned; ignored on insert
+  optional int64 superseded_at_ns = 9; // Present when the version is historical
 }
 
 message InsertHyperedgeRequest {
   string session_id = 1;
   HyperedgePayload hyperedge = 2;
+  // Explicit backdated-correction target (decimal packed id). Empty = none.
+  optional string supersedes_edge_id = 3;
 }
 
 message InsertHyperedgeResponse {
@@ -84,6 +91,8 @@ message QueryTemporalRequest {
   int64 target_timestamp_epoch = 3;
   float decay_lambda = 4;              // Per day; 0 = engine default
   uint32 top_k = 5;
+  // Omitted = latest believed facts. Presence distinguishes omitted from 0.
+  optional int64 known_at_ns = 6;
 }
 
 message QueryTemporalResponse {
@@ -106,6 +115,24 @@ message TraverseTemporalRequest {
   uint32 top_k = 6;                    // 0 = unlimited
   TraversalOrder order = 7;
   repeated string event_types = 8;     // Empty = all
+  // Omitted = latest believed facts. Presence distinguishes omitted from 0.
+  optional int64 known_at_ns = 9;
+}
+
+message BeginBulkLoadRequest {}
+message BeginBulkLoadResponse {
+  bool success = 1;
+}
+
+message CommitBulkLoadRequest {}
+message CommitBulkLoadResponse {
+  bool success = 1;
+  int64 sequence_id = 2;
+}
+
+message AbortBulkLoadRequest {}
+message AbortBulkLoadResponse {
+  bool success = 1;
 }
 
 message DeleteHyperedgesRequest {

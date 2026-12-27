@@ -10,7 +10,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
 use crossbeam_channel::{Receiver, Sender};
@@ -31,6 +33,7 @@ use crate::error::EngineError;
 use crate::hash::stable_hash;
 use crate::ids::{HyperedgeId, NodeId};
 use crate::model::TemporalHyperedge;
+use crate::reclaim::SnapshotReclaimer;
 use crate::sync::{AtomicU32, Ordering};
 use crate::wal::{self, CommittedBatch, DeleteTarget, Mutation, WalWriter};
 
@@ -54,6 +57,9 @@ pub struct NewHyperedge {
     /// Participants identifying the relation for conflict resolution. `None`
     /// means the exact participant set (see [`ConflictScope`]).
     pub anchors: Option<Vec<String>>,
+    /// Explicit backdated-correction target. When set, that currently
+    /// believed edge is superseded and this insert becomes its successor.
+    pub supersedes_edge_id: Option<u64>,
 }
 
 impl NewHyperedge {
@@ -72,6 +78,7 @@ impl NewHyperedge {
             embedding: None,
             summary: None,
             anchors: None,
+            supersedes_edge_id: None,
         }
     }
 
@@ -102,6 +109,12 @@ impl NewHyperedge {
     /// Sets the conflict anchors.
     pub fn anchors(mut self, anchors: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.anchors = Some(anchors.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Sets the explicit correction target.
+    pub fn supersedes(mut self, edge_id: u64) -> Self {
+        self.supersedes_edge_id = Some(edge_id);
         self
     }
 }
@@ -162,6 +175,10 @@ struct WriterState {
     arena: ArenaWriter,
     wal: Option<WalWriter>,
     next_seq: u64,
+    last_ts_ns: i64,
+    bulk_open: bool,
+    bulk_deltas: Vec<IndexDelta>,
+    bulk_committed: Option<BipartiteArena>,
 }
 
 enum IndexDelta {
@@ -198,6 +215,16 @@ pub struct ConcurrentHypergraphEngine {
     queue_tx: Sender<WriteRequest>,
     queue_rx: Receiver<WriteRequest>,
     writer: Mutex<WriterState>,
+    reclaimer: SnapshotReclaimer,
+    last_ts_ns: AtomicI64,
+}
+
+impl Drop for ConcurrentHypergraphEngine {
+    fn drop(&mut self) {
+        // Do not wait for outstanding reader snapshots: dropping the
+        // reclaimer's remaining Arc handles is enough for shutdown.
+        self.reclaimer.shutdown();
+    }
 }
 
 impl std::fmt::Debug for ConcurrentHypergraphEngine {
@@ -215,6 +242,66 @@ impl std::fmt::Debug for ConcurrentHypergraphEngine {
 
 fn invalid(msg: impl Into<String>) -> EngineError {
     EngineError::InvalidArgument(msg.into())
+}
+
+fn unix_now_ns() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Next server-assigned belief timestamp: `max(now_ns, last_ts_ns + 1)`.
+/// `i64` nanoseconds cover Unix time through the year 2262.
+fn next_belief_ts(last_ts_ns: &mut i64) -> i64 {
+    let next = unix_now_ns().max(last_ts_ns.saturating_add(1));
+    *last_ts_ns = next;
+    next
+}
+
+fn max_belief_ts(arena: &BipartiteArena) -> i64 {
+    arena
+        .iter_hyperedges_including_history()
+        .map(|edge| {
+            edge.superseded_at
+                .unwrap_or(edge.recorded_at)
+                .max(edge.recorded_at)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+fn apply_recovered(
+    arena: &mut ArenaWriter,
+    labels: &DashMap<u64, Arc<str>>,
+    event_types: &DashMap<u64, Arc<str>>,
+    seq: u64,
+    mutation: &Mutation,
+) -> Result<(), EngineError> {
+    arena
+        .apply(mutation)
+        .map_err(|e| EngineError::Recovery(format!("frame {seq}: {e}")))?;
+    match mutation {
+        Mutation::InsertNode {
+            label_hash, label, ..
+        } => {
+            labels.insert(*label_hash, label.clone());
+        }
+        Mutation::InsertHyperedge {
+            event_type_hash,
+            event_type,
+            ..
+        } => {
+            event_types.insert(*event_type_hash, event_type.clone());
+        }
+        Mutation::UpdateValidity { .. }
+        | Mutation::SoftDelete(_)
+        | Mutation::Supersede { .. }
+        | Mutation::BeginBulk
+        | Mutation::CommitBulk
+        | Mutation::AbortBulk => {}
+    }
+    Ok(())
 }
 
 impl ConcurrentHypergraphEngine {
@@ -255,6 +342,12 @@ impl ConcurrentHypergraphEngine {
         let mut last_applied = base_seq;
         let mut active: Option<(PathBuf, u64, u64, Option<u64>)> = None;
         let mut corrupted = false;
+        // Incomplete or aborted bulks are discarded on recovery so
+        // `abort_bulk()` cannot resurrect those batches after restart.
+        // Trade-off: aborted/incomplete bulks still occupy WAL bytes until
+        // the next checkpoint; they never become visible. This avoids
+        // buffering an entire bulk in RAM before the first WAL append.
+        let mut open_bulk: Option<Vec<(u64, Mutation)>> = None;
         for (start_seq, path) in wal::list_segments(&dir)? {
             // A corruption confined to frames a checkpoint already covers
             // leaves later segments contiguous; anything else would replay
@@ -279,23 +372,35 @@ impl ConcurrentHypergraphEngine {
                     )));
                 }
                 for (seq, mutation) in batch.mutations {
-                    arena
-                        .apply(mutation)
-                        .map_err(|e| EngineError::Recovery(format!("frame {seq}: {e}")))?;
                     match mutation {
-                        Mutation::InsertNode {
-                            label_hash, label, ..
-                        } => {
-                            labels.insert(*label_hash, label.clone());
+                        Mutation::BeginBulk => {
+                            if open_bulk.is_some() {
+                                return Err(EngineError::Recovery(
+                                    "nested bulk-load markers in WAL".into(),
+                                ));
+                            }
+                            open_bulk = Some(Vec::new());
                         }
-                        Mutation::InsertHyperedge {
-                            event_type_hash,
-                            event_type,
-                            ..
-                        } => {
-                            event_types.insert(*event_type_hash, event_type.clone());
+                        Mutation::CommitBulk => {
+                            let Some(buffered) = open_bulk.take() else {
+                                return Err(EngineError::Recovery(
+                                    "CommitBulk without BeginBulk".into(),
+                                ));
+                            };
+                            for (seq, mutation) in &buffered {
+                                apply_recovered(&mut arena, &labels, &event_types, *seq, mutation)?;
+                            }
                         }
-                        Mutation::UpdateValidity { .. } | Mutation::SoftDelete(_) => {}
+                        Mutation::AbortBulk => {
+                            open_bulk = None;
+                        }
+                        other => {
+                            if let Some(buffered) = open_bulk.as_mut() {
+                                buffered.push((*seq, other.clone()));
+                            } else {
+                                apply_recovered(&mut arena, &labels, &event_types, *seq, other)?;
+                            }
+                        }
                     }
                 }
                 last_applied = batch.commit_seq;
@@ -304,6 +409,8 @@ impl ConcurrentHypergraphEngine {
             corrupted |= replay.corruption.is_some();
             active = Some((path, start_seq, replay.committed_len, replay.last_seq));
         }
+        // Crash or disconnect during bulk: discard the uncommitted span.
+        drop(open_bulk);
         arena.rebuild_free_lists();
 
         let next_seq = last_applied + 1;
@@ -317,7 +424,8 @@ impl ConcurrentHypergraphEngine {
             _ => WalWriter::create(&dir, next_seq, config.sync_mode)?,
         };
 
-        let mut engine = Self::assemble(config, Some(dir), arena, Some(wal), next_seq);
+        let last_ts = max_belief_ts(arena.arena());
+        let mut engine = Self::assemble(config, Some(dir), arena, Some(wal), next_seq, last_ts);
         engine.labels = labels;
         engine.event_types = event_types;
         Ok(engine)
@@ -325,7 +433,7 @@ impl ConcurrentHypergraphEngine {
 
     /// Creates a volatile engine without WAL or checkpoints.
     pub fn in_memory(config: EngineConfig) -> Self {
-        Self::assemble(config, None, ArenaWriter::new(), None, 1)
+        Self::assemble(config, None, ArenaWriter::new(), None, 1, 0)
     }
 
     /// Volatile engine with default configuration, for tests.
@@ -339,6 +447,7 @@ impl ConcurrentHypergraphEngine {
         arena: ArenaWriter,
         wal: Option<WalWriter>,
         next_seq: u64,
+        last_ts_ns: i64,
     ) -> Self {
         let (queue_tx, queue_rx) = crossbeam_channel::bounded(config.queue_capacity.max(1));
         let snapshot = arena.arena().clone();
@@ -366,7 +475,13 @@ impl ConcurrentHypergraphEngine {
                 arena,
                 wal,
                 next_seq,
+                last_ts_ns,
+                bulk_open: false,
+                bulk_deltas: Vec::new(),
+                bulk_committed: None,
             }),
+            reclaimer: SnapshotReclaimer::start(),
+            last_ts_ns: AtomicI64::new(last_ts_ns),
         }
     }
 
@@ -460,11 +575,94 @@ impl ConcurrentHypergraphEngine {
         self.submit(WriteOp::DeleteNode(id)).map(|_| ())
     }
 
+    /// Starts an exclusive bulk load. Mutations are WAL-committed per batch
+    /// but not published until [`Self::commit_bulk`]. A second begin fails.
+    pub fn begin_bulk(&self) -> Result<(), EngineError> {
+        let mut writer = self.writer.lock();
+        while self.drain_queue(&mut writer) > 0 {}
+        if writer.bulk_open {
+            return Err(EngineError::FailedPrecondition(
+                "a bulk load is already open".into(),
+            ));
+        }
+        self.commit_marker(&mut writer, Mutation::BeginBulk)?;
+        writer.bulk_open = true;
+        writer.bulk_deltas.clear();
+        writer.bulk_committed = Some((**self.graph_snapshot.load()).clone());
+        Ok(())
+    }
+
+    /// Publishes every mutation applied since [`Self::begin_bulk`].
+    pub fn commit_bulk(&self) -> Result<(), EngineError> {
+        let mut writer = self.writer.lock();
+        while self.drain_queue(&mut writer) > 0 {}
+        if !writer.bulk_open {
+            return Err(EngineError::FailedPrecondition(
+                "no bulk load is open".into(),
+            ));
+        }
+        self.commit_marker(&mut writer, Mutation::CommitBulk)?;
+        let deltas = std::mem::take(&mut writer.bulk_deltas);
+        writer.bulk_open = false;
+        writer.bulk_committed = None;
+        self.publish(&writer, deltas);
+        Ok(())
+    }
+
+    /// Discards unpublished bulk mutations and restores the last published snapshot.
+    pub fn abort_bulk(&self) -> Result<(), EngineError> {
+        let mut writer = self.writer.lock();
+        while self.drain_queue(&mut writer) > 0 {}
+        if !writer.bulk_open {
+            return Err(EngineError::FailedPrecondition(
+                "no bulk load is open".into(),
+            ));
+        }
+        self.commit_marker(&mut writer, Mutation::AbortBulk)?;
+        writer.arena = ArenaWriter::from_arena((**self.graph_snapshot.load()).clone());
+        writer.bulk_open = false;
+        writer.bulk_deltas.clear();
+        writer.bulk_committed = None;
+        Ok(())
+    }
+
+    /// Whether an exclusive bulk load is currently open.
+    pub fn bulk_open(&self) -> bool {
+        self.writer.lock().bulk_open
+    }
+
+    fn commit_marker(
+        &self,
+        writer: &mut WriterState,
+        mutation: Mutation,
+    ) -> Result<(), EngineError> {
+        let mut ctx = BatchContext {
+            first_seq: writer.next_seq,
+            frames: 0,
+            deltas: Vec::new(),
+            batch_nodes: HashMap::new(),
+            payload: Vec::new(),
+        };
+        self.emit(writer, &mut ctx, mutation)?;
+        let commit_seq = writer.next_seq;
+        if let Some(wal) = writer.wal.as_mut() {
+            wal.commit(commit_seq)
+                .map_err(|e| EngineError::BatchAborted(format!("WAL commit failed: {e}")))?;
+        }
+        writer.next_seq += 1;
+        Ok(())
+    }
+
     /// Writes a checkpoint, starts a fresh WAL segment and deletes the
     /// segments and checkpoints it supersedes. No-op for in-memory engines.
     pub fn checkpoint(&self) -> Result<(), EngineError> {
         let mut writer = self.writer.lock();
         while self.drain_queue(&mut writer) > 0 {}
+        if writer.bulk_open {
+            return Err(EngineError::FailedPrecondition(
+                "checkpoint is not allowed while a bulk load is open".into(),
+            ));
+        }
         let Some(dir) = self.storage_dir.as_deref() else {
             return Ok(());
         };
@@ -581,7 +779,11 @@ impl ConcurrentHypergraphEngine {
                 }
             }
             writer.next_seq = ctx.first_seq;
-            writer.arena = ArenaWriter::from_arena((**self.graph_snapshot.load()).clone());
+            let restore = writer
+                .bulk_committed
+                .clone()
+                .unwrap_or_else(|| (**self.graph_snapshot.load()).clone());
+            writer.arena = ArenaWriter::from_arena(restore);
             return ops
                 .iter()
                 .map(|_| Err(EngineError::BatchAborted(reason.clone())))
@@ -589,7 +791,12 @@ impl ConcurrentHypergraphEngine {
         }
 
         if ctx.frames > 0 {
-            self.publish(writer, ctx.deltas);
+            if writer.bulk_open {
+                writer.bulk_deltas.append(&mut ctx.deltas);
+                writer.bulk_committed = Some(writer.arena.arena().clone());
+            } else {
+                self.publish(writer, ctx.deltas);
+            }
         }
         results
     }
@@ -598,7 +805,8 @@ impl ConcurrentHypergraphEngine {
         let snapshot = writer.arena.arena().clone();
         let (live_nodes, live_edges) =
             (snapshot.live_node_count(), snapshot.live_hyperedge_count());
-        self.graph_snapshot.store(Arc::new(snapshot));
+        let retired = self.graph_snapshot.swap(Arc::new(snapshot));
+        self.reclaimer.retire(retired);
         for delta in deltas {
             match delta {
                 IndexDelta::NewNode { label_hash, id } => {
@@ -655,13 +863,18 @@ impl ConcurrentHypergraphEngine {
                 let valid_from = writer
                     .arena
                     .arena()
-                    .hyperedge(*id)
+                    .live_hyperedge(*id)
                     .ok_or_else(|| EngineError::NotFound(format!("hyperedge {id:?}")))?
                     .valid_from;
+                let superseded_at = next_belief_ts(&mut writer.last_ts_ns);
+                self.last_ts_ns.store(writer.last_ts_ns, Ordering::Relaxed);
                 self.emit(
                     writer,
                     ctx,
-                    Mutation::SoftDelete(DeleteTarget::Hyperedge(*id)),
+                    Mutation::Supersede {
+                        id: *id,
+                        superseded_at,
+                    },
                 )?;
                 ctx.deltas.push(IndexDelta::RemovedEdge {
                     valid_from,
@@ -675,7 +888,7 @@ impl ConcurrentHypergraphEngine {
                     .arena()
                     .node(*id)
                     .ok_or_else(|| EngineError::NotFound(format!("node {id:?}")))?;
-                if !node.hyperedges.is_empty() {
+                if writer.arena.arena().has_live_incident(node) {
                     return Err(invalid("node still has incident hyperedges"));
                 }
                 let label_hash = node.label_hash;
@@ -808,7 +1021,7 @@ impl ConcurrentHypergraphEngine {
         let candidates: Vec<(&TemporalHyperedge, Vec<u64>)> = pivot
             .hyperedges
             .iter()
-            .filter_map(|id| arena.hyperedge(*id))
+            .filter_map(|id| arena.live_hyperedge(*id))
             .filter(|e| e.event_type_hash == event_type_hash)
             .map(|e| {
                 let mut ps: Vec<u64> = e.participants.iter().map(|p| p.to_u64()).collect();
@@ -853,6 +1066,14 @@ impl ConcurrentHypergraphEngine {
         edge: &NewHyperedge,
     ) -> Result<InsertOutcome, EngineError> {
         self.validate(edge)?;
+        if let Some(target) = edge.supersedes_edge_id {
+            let target = HyperedgeId::from_u64(target);
+            if writer.arena.arena().live_hyperedge(target).is_none() {
+                return Err(EngineError::NotFound(format!(
+                    "supersedes_edge_id {target:?} is not a currently believed hyperedge"
+                )));
+            }
+        }
         let event_type_hash = stable_hash(&edge.event_type);
 
         let mut hashes: SmallVec<[u64; 8]> = SmallVec::new();
@@ -933,22 +1154,62 @@ impl ConcurrentHypergraphEngine {
             }
         }
 
-        for &(id, end) in &truncated {
-            self.emit(
-                writer,
-                ctx,
-                Mutation::UpdateValidity {
-                    id,
-                    valid_to: Some(end),
-                },
-            )?;
+        if let Some(target) = edge.supersedes_edge_id {
+            truncated.push((HyperedgeId::from_u64(target), edge.valid_from));
         }
+        for &(id, end) in &truncated {
+            let predecessor = writer
+                .arena
+                .arena()
+                .live_hyperedge(id)
+                .cloned()
+                .ok_or_else(|| EngineError::NotFound(format!("hyperedge {id:?}")))?;
+            let superseded_at = next_belief_ts(&mut writer.last_ts_ns);
+            self.emit(writer, ctx, Mutation::Supersede { id, superseded_at })?;
+            ctx.deltas.push(IndexDelta::RemovedEdge {
+                valid_from: predecessor.valid_from,
+                id,
+            });
+            if edge.supersedes_edge_id != Some(id.to_u64()) {
+                let successor_recorded = next_belief_ts(&mut writer.last_ts_ns);
+                let successor_id = writer.arena.reserve_hyperedge_id()?;
+                let event_type = self
+                    .event_types
+                    .get(&predecessor.event_type_hash)
+                    .map(|v| v.clone())
+                    .unwrap_or_else(|| Arc::from(""));
+                self.emit(
+                    writer,
+                    ctx,
+                    Mutation::InsertHyperedge {
+                        id: successor_id,
+                        event_type_hash: predecessor.event_type_hash,
+                        event_type,
+                        participants: predecessor.participants.to_vec(),
+                        valid_from: predecessor.valid_from,
+                        valid_to: Some(end),
+                        decay_weight: predecessor.decay_weight,
+                        embedding: writer.arena.arena().embedding_arc(&predecessor).cloned(),
+                        summary: writer.arena.arena().payload(&predecessor).cloned(),
+                        recorded_at: successor_recorded,
+                        superseded_at: None,
+                    },
+                )?;
+                ctx.deltas.push(IndexDelta::NewEdge {
+                    valid_from: predecessor.valid_from,
+                    id: successor_id,
+                });
+            }
+        }
+        self.last_ts_ns.store(writer.last_ts_ns, Ordering::Relaxed);
         let event_type = self
             .event_types
             .entry(event_type_hash)
             .or_insert_with(|| Arc::from(edge.event_type.as_str()))
             .clone();
         let id = writer.arena.reserve_hyperedge_id()?;
+        let recorded_at = next_belief_ts(&mut writer.last_ts_ns);
+        self.last_ts_ns.store(writer.last_ts_ns, Ordering::Relaxed);
         self.emit(
             writer,
             ctx,
@@ -962,6 +1223,8 @@ impl ConcurrentHypergraphEngine {
                 decay_weight: edge.confidence,
                 embedding: edge.embedding.as_deref().map(Arc::from),
                 summary: edge.summary.as_deref().map(Arc::from),
+                recorded_at,
+                superseded_at: None,
             },
         )?;
         ctx.deltas.push(IndexDelta::NewEdge {
@@ -1000,8 +1263,13 @@ impl ConcurrentHypergraphEngine {
             .map(|v| v.clone())
     }
 
-    /// Live hyperedge by id.
+    /// Currently believed hyperedge by id.
     pub fn hyperedge(&self, id: HyperedgeId) -> Option<TemporalHyperedge> {
+        self.graph_snapshot.load().live_hyperedge(id).cloned()
+    }
+
+    /// Occupied hyperedge by id, including superseded history.
+    pub fn hyperedge_including_history(&self, id: HyperedgeId) -> Option<TemporalHyperedge> {
         self.graph_snapshot.load().hyperedge(id).cloned()
     }
 
@@ -1038,9 +1306,13 @@ impl ConcurrentHypergraphEngine {
         as_of_timestamp: i64,
         limit: usize,
     ) -> Vec<TemporalHyperedge> {
-        self.graph_snapshot
-            .load()
-            .traverse(start_nodes, k_hops, as_of_timestamp, limit)
+        self.graph_snapshot.load().traverse_known_at(
+            start_nodes,
+            k_hops,
+            as_of_timestamp,
+            None,
+            limit,
+        )
     }
 
     /// `confidence * decay(now - valid_from)` for each edge.
@@ -1084,14 +1356,26 @@ impl ConcurrentHypergraphEngine {
         decay: Option<DecayConfig>,
         top_k: usize,
     ) -> Vec<ScoredHyperedge> {
+        self.query_temporal_known_at(query, target_ts, None, decay, top_k)
+    }
+
+    /// [`Self::query_temporal`] at an optional belief timestamp.
+    pub fn query_temporal_known_at(
+        &self,
+        query: &[f32],
+        target_ts: i64,
+        known_at: Option<i64>,
+        decay: Option<DecayConfig>,
+        top_k: usize,
+    ) -> Vec<ScoredHyperedge> {
         if top_k == 0 || query.is_empty() {
             return Vec::new();
         }
         let decay = decay.unwrap_or(self.config.decay);
         let snapshot = self.graph_snapshot.load();
         let mut scored: Vec<(f32, &TemporalHyperedge)> = snapshot
-            .iter_hyperedges()
-            .filter(|edge| edge.is_valid_at(target_ts))
+            .iter_hyperedges_including_history()
+            .filter(|edge| edge.is_valid_at(target_ts) && edge.is_believed_at(known_at))
             .filter_map(|edge| {
                 let embedding = snapshot.embedding(edge)?;
                 let similarity = cosine_similarity(query, embedding);
@@ -1120,7 +1404,7 @@ impl ConcurrentHypergraphEngine {
     /// Text payload of a live hyperedge.
     pub fn summary(&self, id: HyperedgeId) -> Option<Arc<str>> {
         let snapshot = self.graph_snapshot.load();
-        let edge = snapshot.hyperedge(id)?;
+        let edge = snapshot.live_hyperedge(id)?;
         snapshot.payload(edge).cloned()
     }
 
@@ -1146,7 +1430,13 @@ impl ConcurrentHypergraphEngine {
         let decay = query.decay.unwrap_or(self.config.decay);
         let snapshot = self.graph_snapshot.load();
         let mut scored: Vec<ScoredHyperedge> = snapshot
-            .traverse(&seeds, query.k_hops, query.as_of, usize::MAX)
+            .traverse_known_at(
+                &seeds,
+                query.k_hops,
+                query.as_of,
+                query.known_at,
+                usize::MAX,
+            )
             .into_iter()
             .filter(|edge| wanted.is_empty() || wanted.contains(&edge.event_type_hash))
             .map(|edge| {
@@ -1199,6 +1489,8 @@ pub struct TraversalQuery<'a> {
     pub k_hops: usize,
     /// Only hyperedges valid at this instant are returned or expanded.
     pub as_of: i64,
+    /// Belief timestamp in Unix nanoseconds. `None` means latest.
+    pub known_at: Option<i64>,
     /// Optional query embedding for similarity re-ranking.
     pub query_embedding: Option<&'a [f32]>,
     /// Decay curve override.
@@ -1219,6 +1511,7 @@ impl<'a> TraversalQuery<'a> {
             seeds,
             k_hops,
             as_of,
+            known_at: None,
             query_embedding: None,
             decay: None,
             top_k: usize::MAX,

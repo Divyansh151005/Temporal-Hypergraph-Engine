@@ -92,6 +92,16 @@ pub struct BatchCommitRecord {
     pub frame_count: u32,
 }
 
+/// [`OpCode::Supersede`] payload.
+#[repr(C, packed)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct SupersedeRecord {
+    /// Target hyperedge.
+    pub id: HyperedgeId,
+    /// Belief end in monotonic clamped Unix nanoseconds.
+    pub superseded_at: i64,
+}
+
 /// Target of a soft delete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteTarget {
@@ -135,6 +145,10 @@ pub enum Mutation {
         embedding: Option<Arc<[f32]>>,
         /// Optional text payload.
         summary: Option<Arc<str>>,
+        /// Server-assigned belief start (Unix nanoseconds). `0` for THG2.
+        recorded_at: i64,
+        /// Belief end; `None` while currently believed.
+        superseded_at: Option<i64>,
     },
     /// Set a hyperedge's validity end.
     UpdateValidity {
@@ -145,6 +159,19 @@ pub enum Mutation {
     },
     /// Remove a node or hyperedge from the live graph.
     SoftDelete(DeleteTarget),
+    /// Mark a hyperedge version as no longer currently believed.
+    Supersede {
+        /// Target hyperedge.
+        id: HyperedgeId,
+        /// Belief end in Unix nanoseconds.
+        superseded_at: i64,
+    },
+    /// Start an exclusive bulk-load transaction.
+    BeginBulk,
+    /// Commit an exclusive bulk-load transaction.
+    CommitBulk,
+    /// Abort an exclusive bulk-load transaction.
+    AbortBulk,
 }
 
 /// A payload that passed its checksum but does not decode.
@@ -196,9 +223,13 @@ impl Mutation {
     pub fn op_code(&self) -> OpCode {
         match self {
             Mutation::InsertNode { .. } => OpCode::InsertNode,
-            Mutation::InsertHyperedge { .. } => OpCode::InsertHyperedge,
+            Mutation::InsertHyperedge { .. } => OpCode::InsertHyperedgeV3,
             Mutation::UpdateValidity { .. } => OpCode::UpdateValidity,
             Mutation::SoftDelete(_) => OpCode::SoftDelete,
+            Mutation::Supersede { .. } => OpCode::Supersede,
+            Mutation::BeginBulk => OpCode::BeginBulk,
+            Mutation::CommitBulk => OpCode::CommitBulk,
+            Mutation::AbortBulk => OpCode::AbortBulk,
         }
     }
 
@@ -230,6 +261,8 @@ impl Mutation {
                 decay_weight,
                 embedding,
                 summary,
+                recorded_at,
+                superseded_at,
             } => {
                 let (valid_to, has_valid_to) = encode_opt(*valid_to);
                 let record = HyperedgeRecord {
@@ -256,6 +289,10 @@ impl Mutation {
                 if let Some(summary) = summary {
                     out.extend_from_slice(summary.as_bytes());
                 }
+                out.extend_from_slice(&recorded_at.to_le_bytes());
+                let (superseded_at, has_superseded_at) = encode_opt(*superseded_at);
+                out.push(has_superseded_at);
+                out.extend_from_slice(&superseded_at.to_le_bytes());
             }
             Mutation::UpdateValidity { id, valid_to } => {
                 let (valid_to, has_valid_to) = encode_opt(*valid_to);
@@ -278,6 +315,14 @@ impl Mutation {
                 };
                 out.extend_from_slice(bytemuck::bytes_of(&record));
             }
+            Mutation::Supersede { id, superseded_at } => {
+                let record = SupersedeRecord {
+                    id: *id,
+                    superseded_at: *superseded_at,
+                };
+                out.extend_from_slice(bytemuck::bytes_of(&record));
+            }
+            Mutation::BeginBulk | Mutation::CommitBulk | Mutation::AbortBulk => {}
         }
     }
 
@@ -297,7 +342,7 @@ impl Mutation {
                     label,
                 }
             }
-            OpCode::InsertHyperedge => {
+            OpCode::InsertHyperedge | OpCode::InsertHyperedgeV3 => {
                 let record: HyperedgeRecord =
                     take_pod(&mut buf).ok_or(err("short hyperedge record"))?;
                 let count = record.participant_count as usize;
@@ -327,6 +372,18 @@ impl Mutation {
                     ),
                     _ => return Err(err("bad summary flag")),
                 };
+                let (recorded_at, superseded_at) = if op == OpCode::InsertHyperedgeV3 {
+                    let recorded = take(&mut buf, 8).ok_or(err("short recorded_at"))?;
+                    let recorded_at = i64::from_le_bytes(recorded.try_into().unwrap());
+                    let flag = take(&mut buf, 1).ok_or(err("short superseded flag"))?[0];
+                    let raw = take(&mut buf, 8).ok_or(err("short superseded_at"))?;
+                    let superseded_at =
+                        decode_opt(i64::from_le_bytes(raw.try_into().unwrap()), flag)
+                            .ok_or(err("bad superseded_at flag"))?;
+                    (recorded_at, superseded_at)
+                } else {
+                    (0, None)
+                };
                 Mutation::InsertHyperedge {
                     id: record.id,
                     event_type_hash: record.event_type_hash,
@@ -338,6 +395,8 @@ impl Mutation {
                     decay_weight: record.decay_weight,
                     embedding,
                     summary,
+                    recorded_at,
+                    superseded_at,
                 }
             }
             OpCode::UpdateValidity => {
@@ -357,6 +416,17 @@ impl Mutation {
                     _ => return Err(err("bad delete target")),
                 })
             }
+            OpCode::Supersede => {
+                let record: SupersedeRecord =
+                    take_pod(&mut buf).ok_or(err("short supersede record"))?;
+                Mutation::Supersede {
+                    id: record.id,
+                    superseded_at: record.superseded_at,
+                }
+            }
+            OpCode::BeginBulk => Mutation::BeginBulk,
+            OpCode::CommitBulk => Mutation::CommitBulk,
+            OpCode::AbortBulk => Mutation::AbortBulk,
             OpCode::BatchCommit => return Err(err("batch commit is not a mutation")),
         };
         if !buf.is_empty() {
@@ -374,7 +444,9 @@ mod tests {
         let mut buf = vec![0xAA];
         m.encode(&mut buf);
         assert_eq!(Mutation::decode(m.op_code(), &buf[1..]).unwrap(), m);
-        assert!(Mutation::decode(m.op_code(), &buf[1..buf.len() - 1]).is_err());
+        if buf.len() > 1 {
+            assert!(Mutation::decode(m.op_code(), &buf[1..buf.len() - 1]).is_err());
+        }
     }
 
     #[test]
@@ -395,6 +467,8 @@ mod tests {
             decay_weight: 0.75,
             embedding: Some(Arc::from(vec![0.5f32, -1.25, 3.0])),
             summary: Some(Arc::from("Mira Murati became CEO — interim")),
+            recorded_at: 1_700_000_000_000_000_000,
+            superseded_at: None,
         });
         round_trip(Mutation::InsertHyperedge {
             id: HyperedgeId::new(0, 0),
@@ -406,6 +480,8 @@ mod tests {
             decay_weight: 1.0,
             embedding: None,
             summary: None,
+            recorded_at: 0,
+            superseded_at: None,
         });
         round_trip(Mutation::InsertHyperedge {
             id: HyperedgeId::new(2, 0),
@@ -417,7 +493,16 @@ mod tests {
             decay_weight: 1.0,
             embedding: None,
             summary: Some(Arc::from("hi")),
+            recorded_at: 5,
+            superseded_at: Some(9),
         });
+        round_trip(Mutation::Supersede {
+            id: HyperedgeId::new(3, 1),
+            superseded_at: 11,
+        });
+        round_trip(Mutation::BeginBulk);
+        round_trip(Mutation::CommitBulk);
+        round_trip(Mutation::AbortBulk);
         round_trip(Mutation::UpdateValidity {
             id: HyperedgeId::new(3, 3),
             valid_to: Some(42),
@@ -426,6 +511,40 @@ mod tests {
             HyperedgeId::new(9, 9),
         )));
         round_trip(Mutation::SoftDelete(DeleteTarget::Node(NodeId::new(8, 0))));
+    }
+
+    #[test]
+    fn thg2_insert_hyperedge_synthesizes_belief_defaults() {
+        let mutation = Mutation::InsertHyperedge {
+            id: HyperedgeId::new(1, 0),
+            event_type_hash: 7,
+            event_type: Arc::from("E"),
+            participants: vec![NodeId::new(0, 0)],
+            valid_from: 3,
+            valid_to: None,
+            decay_weight: 1.0,
+            embedding: None,
+            summary: None,
+            recorded_at: 99,
+            superseded_at: None,
+        };
+        let mut v3 = Vec::new();
+        mutation.encode(&mut v3);
+        let v2 = &v3[..v3.len() - 17];
+        let decoded = Mutation::decode(OpCode::InsertHyperedge, v2).unwrap();
+        match decoded {
+            Mutation::InsertHyperedge {
+                recorded_at,
+                superseded_at,
+                valid_from,
+                ..
+            } => {
+                assert_eq!(recorded_at, 0);
+                assert_eq!(superseded_at, None);
+                assert_eq!(valid_from, 3);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

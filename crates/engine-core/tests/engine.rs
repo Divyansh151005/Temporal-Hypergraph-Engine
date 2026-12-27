@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::thread;
 
+use engine_core::wal::format::{frame_checksum, OpCode, WAL_MAGIC};
+use engine_core::wal::segment_file_name;
 use engine_core::{
     ConcurrentHypergraphEngine, EngineConfig, EngineError, HyperedgeId, NewHyperedge, Resolution,
     SyncMode, TraversalOrder, TraversalQuery,
@@ -71,15 +73,15 @@ fn ceo_succession_truncates_without_deleting() {
         .unwrap();
     assert_eq!(mira.truncated, vec![sam.id]);
 
-    let sam_edge = engine.hyperedge(sam.id).unwrap();
-    assert_eq!(sam_edge.valid_to, Some(2025 * YEAR));
-    assert!(!sam_edge.is_ongoing);
+    assert!(engine.hyperedge(sam.id).is_none());
+    let sam_history = engine.hyperedge_including_history(sam.id).unwrap();
+    assert!(sam_history.superseded_at.is_some());
 
     let openai = engine.node_id("OpenAI").unwrap();
-    assert_eq!(
-        ids(&engine.traverse_bipartite(&[openai], 1, 2024 * YEAR)),
-        vec![sam.id]
-    );
+    let at_2024 = engine.traverse_bipartite(&[openai], 1, 2024 * YEAR);
+    assert_eq!(at_2024.len(), 1);
+    assert_eq!(at_2024[0].valid_to, Some(2025 * YEAR));
+    assert!(!at_2024[0].is_ongoing);
     assert_eq!(
         ids(&engine.traverse_bipartite(&[openai], 1, 2026 * YEAR)),
         vec![mira.id]
@@ -98,10 +100,7 @@ fn out_of_order_inserts_form_contiguous_timeline() {
         );
     }
     assert_eq!(outcomes[1].resolution, Resolution::Backfilled);
-    let mut edges: Vec<_> = outcomes
-        .iter()
-        .map(|o| engine.hyperedge(o.id).unwrap())
-        .collect();
+    let mut edges: Vec<_> = engine.snapshot().iter_hyperedges().cloned().collect();
     edges.sort_by_key(|e| e.valid_from);
     for pair in edges.windows(2) {
         assert_eq!(pair[0].valid_to, Some(pair[1].valid_from));
@@ -261,9 +260,10 @@ fn soft_deleted_slot_reuse_invalidates_old_ids() {
     };
     let engine = open(dir.path());
     let new = engine.insert_hyperedge("E", &["a", "c"], 0, None).unwrap();
-    assert_eq!({ new.index }, { old.index });
+    assert_ne!({ new.index }, { old.index });
     assert_ne!(new, old);
     assert!(engine.hyperedge(old).is_none());
+    assert!(engine.hyperedge_including_history(old).is_some());
 }
 
 #[test]
@@ -566,4 +566,177 @@ fn traverse_query_reaches_three_hops_and_reranks_by_embedding() {
         .map(|s| s.edge.id)
         .collect();
     assert_eq!(ranked, [bc, cd, ab]);
+}
+
+#[test]
+fn drop_with_outstanding_reader_snapshot_does_not_deadlock() {
+    let engine = ConcurrentHypergraphEngine::new_test();
+    engine.insert_hyperedge("E", &["a", "b"], 0, None).unwrap();
+    let snapshot = engine.snapshot();
+    engine.insert_hyperedge("E", &["a", "c"], 1, None).unwrap();
+    drop(engine);
+    assert_eq!(snapshot.live_hyperedge_count(), 1);
+}
+
+#[test]
+fn bulk_load_hides_uncommitted_writes_and_abort_does_not_resurrect() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let engine = open(dir.path());
+        engine.insert_hyperedge("E", &["a", "b"], 0, None).unwrap();
+        engine.begin_bulk().unwrap();
+        assert!(matches!(
+            engine.begin_bulk(),
+            Err(EngineError::FailedPrecondition(_))
+        ));
+        engine.insert_hyperedge("E", &["a", "c"], 1, None).unwrap();
+        assert_eq!(engine.snapshot().live_hyperedge_count(), 1);
+        engine.abort_bulk().unwrap();
+        assert_eq!(engine.snapshot().live_hyperedge_count(), 1);
+    }
+    let engine = open(dir.path());
+    assert_eq!(engine.snapshot().live_hyperedge_count(), 1);
+}
+
+#[test]
+fn bulk_commit_publishes_once_and_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let engine = open(dir.path());
+        engine.begin_bulk().unwrap();
+        engine.insert_hyperedge("E", &["a", "b"], 0, None).unwrap();
+        engine.insert_hyperedge("E", &["a", "c"], 1, None).unwrap();
+        assert_eq!(engine.snapshot().live_hyperedge_count(), 0);
+        engine.commit_bulk().unwrap();
+        assert_eq!(engine.snapshot().live_hyperedge_count(), 2);
+    }
+    let engine = open(dir.path());
+    assert_eq!(engine.snapshot().live_hyperedge_count(), 2);
+}
+
+#[test]
+fn incomplete_bulk_is_discarded_on_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let engine = open(dir.path());
+        engine
+            .insert_hyperedge("E", &["keep", "hub"], 0, None)
+            .unwrap();
+        engine.begin_bulk().unwrap();
+        engine
+            .insert_hyperedge("E", &["drop", "hub"], 1, None)
+            .unwrap();
+    }
+    let engine = open(dir.path());
+    assert_eq!(engine.snapshot().live_hyperedge_count(), 1);
+    assert!(engine.node_id("keep").is_some());
+}
+
+#[test]
+fn bitemporal_retract_and_explicit_correction() {
+    let engine = ConcurrentHypergraphEngine::new_test();
+    let first = engine
+        .insert(NewHyperedge::new("ROLE", ["Ada", "Acme"], 10))
+        .unwrap();
+    let recorded = engine
+        .hyperedge_including_history(first.id)
+        .unwrap()
+        .recorded_at;
+    engine.soft_delete_hyperedge(first.id).unwrap();
+    assert!(engine.hyperedge(first.id).is_none());
+    let seeds = ["Ada".to_owned()];
+    assert!(engine
+        .traverse_query(&TraversalQuery::new(&seeds, 1, 20))
+        .is_empty());
+    let historical = engine.traverse_query(&TraversalQuery {
+        known_at: Some(recorded),
+        ..TraversalQuery::new(&seeds, 1, 20)
+    });
+    assert_eq!(historical.len(), 1);
+
+    let original = engine
+        .insert(NewHyperedge::new("ROLE", ["Bob", "Acme"], 10))
+        .unwrap();
+    let correction = engine
+        .insert(NewHyperedge::new("ROLE", ["Bob", "Acme"], 5).supersedes(original.id.to_u64()))
+        .unwrap();
+    assert!(engine.hyperedge(original.id).is_none());
+    assert_eq!(engine.hyperedge(correction.id).unwrap().valid_from, 5);
+}
+
+#[test]
+fn same_second_inserts_get_distinct_monotonic_timestamps() {
+    let engine = ConcurrentHypergraphEngine::new_test();
+    let a = engine.insert(NewHyperedge::new("E", ["a"], 0)).unwrap();
+    let b = engine.insert(NewHyperedge::new("E", ["b"], 0)).unwrap();
+    let ta = engine.hyperedge(a.id).unwrap().recorded_at;
+    let tb = engine.hyperedge(b.id).unwrap().recorded_at;
+    assert!(tb > ta);
+}
+
+fn push_thg2_frame(out: &mut Vec<u8>, op: OpCode, sequence_id: u64, payload: &[u8]) {
+    let payload_len = payload.len() as u32;
+    let crc32 = frame_checksum(op as u16, payload_len, sequence_id, payload);
+    out.extend_from_slice(&WAL_MAGIC);
+    out.extend_from_slice(&(op as u16).to_le_bytes());
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(&sequence_id.to_le_bytes());
+    out.extend_from_slice(&crc32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(payload);
+}
+
+#[test]
+fn thg2_wal_recovers_and_synthesizes_belief_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = Vec::new();
+
+    let mut node_a = Vec::new();
+    node_a.extend_from_slice(&0u32.to_le_bytes()); // index
+    node_a.extend_from_slice(&0u32.to_le_bytes()); // generation
+    node_a.extend_from_slice(&engine_core::stable_hash("a").to_le_bytes());
+    node_a.extend_from_slice(&1i64.to_le_bytes());
+    node_a.extend_from_slice(&1u32.to_le_bytes());
+    node_a.extend_from_slice(b"a");
+    push_thg2_frame(&mut bytes, OpCode::InsertNode, 1, &node_a);
+
+    let mut node_b = Vec::new();
+    node_b.extend_from_slice(&1u32.to_le_bytes());
+    node_b.extend_from_slice(&0u32.to_le_bytes());
+    node_b.extend_from_slice(&engine_core::stable_hash("b").to_le_bytes());
+    node_b.extend_from_slice(&1i64.to_le_bytes());
+    node_b.extend_from_slice(&1u32.to_le_bytes());
+    node_b.extend_from_slice(b"b");
+    push_thg2_frame(&mut bytes, OpCode::InsertNode, 2, &node_b);
+
+    let mut edge = Vec::new();
+    edge.extend_from_slice(&0u32.to_le_bytes());
+    edge.extend_from_slice(&0u32.to_le_bytes());
+    edge.extend_from_slice(&engine_core::stable_hash("E").to_le_bytes());
+    edge.extend_from_slice(&1i64.to_le_bytes());
+    edge.extend_from_slice(&0i64.to_le_bytes());
+    edge.extend_from_slice(&1.0f32.to_le_bytes());
+    edge.extend_from_slice(&2u32.to_le_bytes());
+    edge.extend_from_slice(&1u32.to_le_bytes());
+    edge.extend_from_slice(&0u32.to_le_bytes());
+    edge.extend_from_slice(&0u32.to_le_bytes());
+    edge.extend_from_slice(&[0, 0, 0, 0]);
+    edge.extend_from_slice(&0u32.to_le_bytes());
+    edge.extend_from_slice(&0u32.to_le_bytes());
+    edge.extend_from_slice(&1u32.to_le_bytes());
+    edge.extend_from_slice(&0u32.to_le_bytes());
+    edge.extend_from_slice(b"E");
+    push_thg2_frame(&mut bytes, OpCode::InsertHyperedge, 3, &edge);
+
+    let mut commit = Vec::new();
+    commit.extend_from_slice(&1u64.to_le_bytes());
+    commit.extend_from_slice(&3u32.to_le_bytes());
+    push_thg2_frame(&mut bytes, OpCode::BatchCommit, 4, &commit);
+
+    std::fs::write(dir.path().join(segment_file_name(1)), bytes).unwrap();
+    let engine = open(dir.path());
+    assert_eq!(engine.snapshot().live_hyperedge_count(), 1);
+    let recovered = engine.snapshot().iter_hyperedges().next().unwrap().clone();
+    assert_eq!(recovered.recorded_at, 0);
+    assert_eq!(recovered.superseded_at, None);
 }

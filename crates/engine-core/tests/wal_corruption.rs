@@ -74,7 +74,7 @@ fn payload_bit_flip_is_caught_by_crc() {
     let path = populate(dir.path());
     let frames = frames(&path);
     let (_, op, payload) = frames[7 * 4 + 2];
-    assert_eq!(op, OpCode::InsertHyperedge);
+    assert_eq!(op, OpCode::InsertHyperedgeV3);
     let mut bytes = fs::read(&path).unwrap();
     bytes[payload + 3] ^= 0b0001_0000;
     fs::write(&path, &bytes).unwrap();

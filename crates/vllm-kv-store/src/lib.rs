@@ -22,4 +22,6 @@ pub use error::KvError;
 pub use eviction::plan_kv_evictions;
 pub use hash::{content_hash, from_hex, to_hex, token_chain_hash, BlockHash};
 pub use header::{KvBlockHeader, KvBlockLayout, Precision, HEADER_LEN, KV_MAGIC, RECORD_ALIGN};
-pub use store::{KvBlockRef, KvBlockStore, KvStoreConfig, KvStoreStats, StoreOutcome};
+pub use store::{
+    KvBlockRef, KvBlockStore, KvStoreConfig, KvStoreStats, StoreOutcome, DEFAULT_MIN_DEAD_BYTES,
+};

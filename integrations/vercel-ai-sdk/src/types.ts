@@ -44,12 +44,22 @@ export interface TraverseOptions {
   /** Keep only these event types. */
   eventTypes?: string[];
   decayLambda?: number;
+  /**
+   * Belief time in epoch seconds. Omitted means latest.
+   * Integer seconds are treated as end-of-second inclusive.
+   */
+  knownAt?: number;
 }
 
 export interface QueryOptions {
   asOf?: number;
   topK?: number;
   decayLambda?: number;
+  /**
+   * Belief time in epoch seconds. Omitted means latest.
+   * Integer seconds are treated as end-of-second inclusive.
+   */
+  knownAt?: number;
 }
 
 export interface BatchResult {

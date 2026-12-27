@@ -21,7 +21,8 @@ use crate::wal::OpCode;
 
 /// Checkpoint magic bytes.
 pub const CHECKPOINT_MAGIC: [u8; 4] = *b"THGC";
-const CHECKPOINT_VERSION: u32 = 2;
+const CHECKPOINT_VERSION: u32 = 3;
+const CHECKPOINT_VERSION_V2: u32 = 2;
 const PREFIX: &str = "checkpoint-";
 const SUFFIX: &str = ".ckpt";
 
@@ -154,7 +155,7 @@ pub fn write_checkpoint(
             },
         )?;
     }
-    for edge in arena.iter_hyperedges() {
+    for edge in arena.iter_hyperedges_including_history() {
         let event_type = event_type_of(edge.event_type_hash).ok_or_else(|| {
             EngineError::Recovery(format!(
                 "no event type recorded for hyperedge {:?}",
@@ -173,6 +174,8 @@ pub fn write_checkpoint(
                 decay_weight: edge.decay_weight,
                 embedding: arena.embedding_arc(edge).cloned(),
                 summary: arena.payload(edge).cloned(),
+                recorded_at: edge.recorded_at,
+                superseded_at: edge.superseded_at,
             },
         )?;
     }
@@ -240,10 +243,10 @@ pub fn load_checkpoint(path: &Path) -> Result<LoadedCheckpoint, EngineError> {
     if header.magic != CHECKPOINT_MAGIC {
         return Err(corrupt(path, "bad magic"));
     }
-    if version != CHECKPOINT_VERSION {
+    if version != CHECKPOINT_VERSION && version != CHECKPOINT_VERSION_V2 {
         return Err(corrupt(
             path,
-            format!("unsupported version {version} (expected {CHECKPOINT_VERSION})"),
+            format!("unsupported version {version} (expected {CHECKPOINT_VERSION} or {CHECKPOINT_VERSION_V2})"),
         ));
     }
     let body = &bytes[HEADER_LEN..];
@@ -283,9 +286,12 @@ pub fn load_checkpoint(path: &Path) -> Result<LoadedCheckpoint, EngineError> {
                 event_type,
                 ..
             } => event_types.push((*event_type_hash, event_type.clone())),
-            Mutation::UpdateValidity { .. } | Mutation::SoftDelete(_) => {
-                return Err(corrupt(path, "unexpected record kind"))
-            }
+            Mutation::UpdateValidity { .. }
+            | Mutation::SoftDelete(_)
+            | Mutation::Supersede { .. }
+            | Mutation::BeginBulk
+            | Mutation::CommitBulk
+            | Mutation::AbortBulk => return Err(corrupt(path, "unexpected record kind")),
         }
         writer.apply(&mutation).map_err(|e| corrupt(path, e))?;
         records += 1;

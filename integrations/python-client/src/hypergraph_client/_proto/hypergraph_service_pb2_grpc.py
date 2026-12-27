@@ -75,6 +75,21 @@ class HypergraphEngineServiceStub(object):
                 request_serializer=hypergraph__service__pb2.DeleteHyperedgesRequest.SerializeToString,
                 response_deserializer=hypergraph__service__pb2.DeleteHyperedgesResponse.FromString,
                 _registered_method=True)
+        self.BeginBulkLoad = channel.unary_unary(
+                '/hypergraph.v1.HypergraphEngineService/BeginBulkLoad',
+                request_serializer=hypergraph__service__pb2.BeginBulkLoadRequest.SerializeToString,
+                response_deserializer=hypergraph__service__pb2.BeginBulkLoadResponse.FromString,
+                _registered_method=True)
+        self.CommitBulkLoad = channel.unary_unary(
+                '/hypergraph.v1.HypergraphEngineService/CommitBulkLoad',
+                request_serializer=hypergraph__service__pb2.CommitBulkLoadRequest.SerializeToString,
+                response_deserializer=hypergraph__service__pb2.CommitBulkLoadResponse.FromString,
+                _registered_method=True)
+        self.AbortBulkLoad = channel.unary_unary(
+                '/hypergraph.v1.HypergraphEngineService/AbortBulkLoad',
+                request_serializer=hypergraph__service__pb2.AbortBulkLoadRequest.SerializeToString,
+                response_deserializer=hypergraph__service__pb2.AbortBulkLoadResponse.FromString,
+                _registered_method=True)
         self.StoreKVBlocks = channel.unary_unary(
                 '/hypergraph.v1.HypergraphEngineService/StoreKVBlocks',
                 request_serializer=hypergraph__service__pb2.StoreKVBlocksRequest.SerializeToString,
@@ -153,6 +168,24 @@ class HypergraphEngineServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def BeginBulkLoad(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CommitBulkLoad(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AbortBulkLoad(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def StoreKVBlocks(self, request, context):
         """--- vLLM KV-Cache Secondary Storage Tier RPCs ---
         """
@@ -217,6 +250,21 @@ def add_HypergraphEngineServiceServicer_to_server(servicer, server):
                     servicer.DeleteHyperedges,
                     request_deserializer=hypergraph__service__pb2.DeleteHyperedgesRequest.FromString,
                     response_serializer=hypergraph__service__pb2.DeleteHyperedgesResponse.SerializeToString,
+            ),
+            'BeginBulkLoad': grpc.unary_unary_rpc_method_handler(
+                    servicer.BeginBulkLoad,
+                    request_deserializer=hypergraph__service__pb2.BeginBulkLoadRequest.FromString,
+                    response_serializer=hypergraph__service__pb2.BeginBulkLoadResponse.SerializeToString,
+            ),
+            'CommitBulkLoad': grpc.unary_unary_rpc_method_handler(
+                    servicer.CommitBulkLoad,
+                    request_deserializer=hypergraph__service__pb2.CommitBulkLoadRequest.FromString,
+                    response_serializer=hypergraph__service__pb2.CommitBulkLoadResponse.SerializeToString,
+            ),
+            'AbortBulkLoad': grpc.unary_unary_rpc_method_handler(
+                    servicer.AbortBulkLoad,
+                    request_deserializer=hypergraph__service__pb2.AbortBulkLoadRequest.FromString,
+                    response_serializer=hypergraph__service__pb2.AbortBulkLoadResponse.SerializeToString,
             ),
             'StoreKVBlocks': grpc.unary_unary_rpc_method_handler(
                     servicer.StoreKVBlocks,
@@ -417,6 +465,87 @@ class HypergraphEngineService(object):
             '/hypergraph.v1.HypergraphEngineService/DeleteHyperedges',
             hypergraph__service__pb2.DeleteHyperedgesRequest.SerializeToString,
             hypergraph__service__pb2.DeleteHyperedgesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BeginBulkLoad(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/hypergraph.v1.HypergraphEngineService/BeginBulkLoad',
+            hypergraph__service__pb2.BeginBulkLoadRequest.SerializeToString,
+            hypergraph__service__pb2.BeginBulkLoadResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CommitBulkLoad(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/hypergraph.v1.HypergraphEngineService/CommitBulkLoad',
+            hypergraph__service__pb2.CommitBulkLoadRequest.SerializeToString,
+            hypergraph__service__pb2.CommitBulkLoadResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AbortBulkLoad(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/hypergraph.v1.HypergraphEngineService/AbortBulkLoad',
+            hypergraph__service__pb2.AbortBulkLoadRequest.SerializeToString,
+            hypergraph__service__pb2.AbortBulkLoadResponse.FromString,
             options,
             channel_credentials,
             insecure,

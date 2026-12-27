@@ -46,7 +46,7 @@ class TemporalBoundary(_message.Message):
     def __init__(self, valid_from_epoch: _Optional[int] = ..., valid_to_epoch: _Optional[int] = ..., is_ongoing: bool = ..., raw_expression: _Optional[str] = ...) -> None: ...
 
 class HyperedgePayload(_message.Message):
-    __slots__ = ("id", "event_type", "summary", "participants", "temporal_boundary", "confidence_score", "embedding_raw")
+    __slots__ = ("id", "event_type", "summary", "participants", "temporal_boundary", "confidence_score", "embedding_raw", "recorded_at_ns", "superseded_at_ns")
     ID_FIELD_NUMBER: _ClassVar[int]
     EVENT_TYPE_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
@@ -54,6 +54,8 @@ class HyperedgePayload(_message.Message):
     TEMPORAL_BOUNDARY_FIELD_NUMBER: _ClassVar[int]
     CONFIDENCE_SCORE_FIELD_NUMBER: _ClassVar[int]
     EMBEDDING_RAW_FIELD_NUMBER: _ClassVar[int]
+    RECORDED_AT_NS_FIELD_NUMBER: _ClassVar[int]
+    SUPERSEDED_AT_NS_FIELD_NUMBER: _ClassVar[int]
     id: str
     event_type: str
     summary: str
@@ -61,15 +63,19 @@ class HyperedgePayload(_message.Message):
     temporal_boundary: TemporalBoundary
     confidence_score: float
     embedding_raw: bytes
-    def __init__(self, id: _Optional[str] = ..., event_type: _Optional[str] = ..., summary: _Optional[str] = ..., participants: _Optional[_Iterable[_Union[Participant, _Mapping]]] = ..., temporal_boundary: _Optional[_Union[TemporalBoundary, _Mapping]] = ..., confidence_score: _Optional[float] = ..., embedding_raw: _Optional[bytes] = ...) -> None: ...
+    recorded_at_ns: int
+    superseded_at_ns: int
+    def __init__(self, id: _Optional[str] = ..., event_type: _Optional[str] = ..., summary: _Optional[str] = ..., participants: _Optional[_Iterable[_Union[Participant, _Mapping]]] = ..., temporal_boundary: _Optional[_Union[TemporalBoundary, _Mapping]] = ..., confidence_score: _Optional[float] = ..., embedding_raw: _Optional[bytes] = ..., recorded_at_ns: _Optional[int] = ..., superseded_at_ns: _Optional[int] = ...) -> None: ...
 
 class InsertHyperedgeRequest(_message.Message):
-    __slots__ = ("session_id", "hyperedge")
+    __slots__ = ("session_id", "hyperedge", "supersedes_edge_id")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     HYPEREDGE_FIELD_NUMBER: _ClassVar[int]
+    SUPERSEDES_EDGE_ID_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     hyperedge: HyperedgePayload
-    def __init__(self, session_id: _Optional[str] = ..., hyperedge: _Optional[_Union[HyperedgePayload, _Mapping]] = ...) -> None: ...
+    supersedes_edge_id: str
+    def __init__(self, session_id: _Optional[str] = ..., hyperedge: _Optional[_Union[HyperedgePayload, _Mapping]] = ..., supersedes_edge_id: _Optional[str] = ...) -> None: ...
 
 class InsertHyperedgeResponse(_message.Message):
     __slots__ = ("success", "hyperedge_id", "sequence_id")
@@ -92,18 +98,20 @@ class BatchResponse(_message.Message):
     def __init__(self, processed_count: _Optional[int] = ..., all_succeeded: bool = ..., errors: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class QueryTemporalRequest(_message.Message):
-    __slots__ = ("session_id", "query_embedding_raw", "target_timestamp_epoch", "decay_lambda", "top_k")
+    __slots__ = ("session_id", "query_embedding_raw", "target_timestamp_epoch", "decay_lambda", "top_k", "known_at_ns")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     QUERY_EMBEDDING_RAW_FIELD_NUMBER: _ClassVar[int]
     TARGET_TIMESTAMP_EPOCH_FIELD_NUMBER: _ClassVar[int]
     DECAY_LAMBDA_FIELD_NUMBER: _ClassVar[int]
     TOP_K_FIELD_NUMBER: _ClassVar[int]
+    KNOWN_AT_NS_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     query_embedding_raw: bytes
     target_timestamp_epoch: int
     decay_lambda: float
     top_k: int
-    def __init__(self, session_id: _Optional[str] = ..., query_embedding_raw: _Optional[bytes] = ..., target_timestamp_epoch: _Optional[int] = ..., decay_lambda: _Optional[float] = ..., top_k: _Optional[int] = ...) -> None: ...
+    known_at_ns: int
+    def __init__(self, session_id: _Optional[str] = ..., query_embedding_raw: _Optional[bytes] = ..., target_timestamp_epoch: _Optional[int] = ..., decay_lambda: _Optional[float] = ..., top_k: _Optional[int] = ..., known_at_ns: _Optional[int] = ...) -> None: ...
 
 class QueryTemporalResponse(_message.Message):
     __slots__ = ("matched_edges", "decay_scores", "query_latency_us")
@@ -116,7 +124,7 @@ class QueryTemporalResponse(_message.Message):
     def __init__(self, matched_edges: _Optional[_Iterable[_Union[HyperedgePayload, _Mapping]]] = ..., decay_scores: _Optional[_Iterable[float]] = ..., query_latency_us: _Optional[int] = ...) -> None: ...
 
 class TraverseTemporalRequest(_message.Message):
-    __slots__ = ("seed_entity_ids", "k_hops", "as_of_epoch", "query_embedding_raw", "decay_lambda", "top_k", "order", "event_types")
+    __slots__ = ("seed_entity_ids", "k_hops", "as_of_epoch", "query_embedding_raw", "decay_lambda", "top_k", "order", "event_types", "known_at_ns")
     SEED_ENTITY_IDS_FIELD_NUMBER: _ClassVar[int]
     K_HOPS_FIELD_NUMBER: _ClassVar[int]
     AS_OF_EPOCH_FIELD_NUMBER: _ClassVar[int]
@@ -125,6 +133,7 @@ class TraverseTemporalRequest(_message.Message):
     TOP_K_FIELD_NUMBER: _ClassVar[int]
     ORDER_FIELD_NUMBER: _ClassVar[int]
     EVENT_TYPES_FIELD_NUMBER: _ClassVar[int]
+    KNOWN_AT_NS_FIELD_NUMBER: _ClassVar[int]
     seed_entity_ids: _containers.RepeatedScalarFieldContainer[str]
     k_hops: int
     as_of_epoch: int
@@ -133,7 +142,40 @@ class TraverseTemporalRequest(_message.Message):
     top_k: int
     order: TraversalOrder
     event_types: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, seed_entity_ids: _Optional[_Iterable[str]] = ..., k_hops: _Optional[int] = ..., as_of_epoch: _Optional[int] = ..., query_embedding_raw: _Optional[bytes] = ..., decay_lambda: _Optional[float] = ..., top_k: _Optional[int] = ..., order: _Optional[_Union[TraversalOrder, str]] = ..., event_types: _Optional[_Iterable[str]] = ...) -> None: ...
+    known_at_ns: int
+    def __init__(self, seed_entity_ids: _Optional[_Iterable[str]] = ..., k_hops: _Optional[int] = ..., as_of_epoch: _Optional[int] = ..., query_embedding_raw: _Optional[bytes] = ..., decay_lambda: _Optional[float] = ..., top_k: _Optional[int] = ..., order: _Optional[_Union[TraversalOrder, str]] = ..., event_types: _Optional[_Iterable[str]] = ..., known_at_ns: _Optional[int] = ...) -> None: ...
+
+class BeginBulkLoadRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class BeginBulkLoadResponse(_message.Message):
+    __slots__ = ("success",)
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    success: bool
+    def __init__(self, success: bool = ...) -> None: ...
+
+class CommitBulkLoadRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class CommitBulkLoadResponse(_message.Message):
+    __slots__ = ("success", "sequence_id")
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    SEQUENCE_ID_FIELD_NUMBER: _ClassVar[int]
+    success: bool
+    sequence_id: int
+    def __init__(self, success: bool = ..., sequence_id: _Optional[int] = ...) -> None: ...
+
+class AbortBulkLoadRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class AbortBulkLoadResponse(_message.Message):
+    __slots__ = ("success",)
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    success: bool
+    def __init__(self, success: bool = ...) -> None: ...
 
 class DeleteHyperedgesRequest(_message.Message):
     __slots__ = ("hyperedge_ids",)

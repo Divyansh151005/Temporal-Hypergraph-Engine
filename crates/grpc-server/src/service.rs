@@ -5,7 +5,9 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use std::sync::Mutex;
 
 use bytes::Bytes;
 use engine_core::codec::{decode_embedding_raw, format_hyperedge_id, parse_hyperedge_id};
@@ -32,6 +34,8 @@ const DEFAULT_TOP_K: usize = 10;
 const STREAM_BUFFER: usize = 64;
 /// Deepest traversal a client may request.
 const MAX_HOPS: u32 = 4;
+/// Abort an open bulk load if the owner is silent for this long.
+const BULK_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The service state shared by every RPC.
 #[derive(Clone)]
@@ -40,6 +44,7 @@ pub struct HypergraphService {
     kv: Arc<KvBlockStore>,
     started: Instant,
     in_flight: Arc<AtomicU32>,
+    bulk_activity: Arc<Mutex<Option<Instant>>>,
 }
 
 impl std::fmt::Debug for HypergraphService {
@@ -79,7 +84,34 @@ impl HypergraphService {
             kv,
             started: Instant::now(),
             in_flight: Arc::new(AtomicU32::new(0)),
+            bulk_activity: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// If a bulk owner disappeared, abort after [`BULK_IDLE_TIMEOUT`].
+    fn reap_idle_bulk(&self) {
+        let mut activity = self.bulk_activity.lock().expect("bulk activity lock");
+        if let Some(last) = *activity {
+            if last.elapsed() > BULK_IDLE_TIMEOUT && self.engine.bulk_open() {
+                let _ = self.engine.abort_bulk();
+                *activity = None;
+            }
+        }
+    }
+
+    fn mark_bulk_activity(&self) {
+        *self.bulk_activity.lock().expect("bulk activity lock") = Some(Instant::now());
+    }
+
+    /// Records a write against an open bulk session so the idle timer resets.
+    fn touch_bulk_write(&self) {
+        if self.engine.bulk_open() {
+            self.mark_bulk_activity();
+        }
+    }
+
+    fn clear_bulk_activity(&self) {
+        *self.bulk_activity.lock().expect("bulk activity lock") = None;
     }
 
     /// Tower layer feeding this service's in-flight request gauge.
@@ -109,7 +141,13 @@ impl HypergraphService {
         blocking(move || {
             let query =
                 decode_embedding_raw(&request.query_embedding_raw).map_err(engine_status)?;
-            Ok(engine.query_temporal(&query, request.target_timestamp_epoch, decay, top_k))
+            Ok(engine.query_temporal_known_at(
+                &query,
+                request.target_timestamp_epoch,
+                request.known_at_ns,
+                decay,
+                top_k,
+            ))
         })
         .await
     }
@@ -141,6 +179,7 @@ impl HypergraphService {
                     0 => unix_now(),
                     t => t,
                 },
+                known_at: request.known_at_ns,
                 query_embedding: (!embedding.is_empty()).then_some(&*embedding),
                 decay,
                 top_k: match request.top_k {
@@ -185,17 +224,24 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<pb::InsertHyperedgeRequest>,
     ) -> Result<Response<pb::InsertHyperedgeResponse>, Status> {
+        self.reap_idle_bulk();
+        self.touch_bulk_write();
+        let request = request.into_inner();
         let payload = request
-            .into_inner()
             .hyperedge
             .ok_or_else(|| Status::invalid_argument("hyperedge is required"))?;
-        let edge = payload_to_new_hyperedge(&payload)?;
+        let mut edge = payload_to_new_hyperedge(&payload)?;
+        if let Some(id) = request.supersedes_edge_id.filter(|s| !s.is_empty()) {
+            edge.supersedes_edge_id =
+                Some(parse_hyperedge_id(&id).map_err(engine_status)?.to_u64());
+        }
         let engine = self.engine.clone();
         let (id, seq) = blocking(move || {
             let outcome = engine.insert(edge).map_err(engine_status)?;
             Ok((outcome.id, engine.last_sequence()))
         })
         .await?;
+        self.touch_bulk_write();
         Ok(Response::new(pb::InsertHyperedgeResponse {
             success: true,
             hyperedge_id: format_hyperedge_id(id),
@@ -207,6 +253,8 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<Streaming<pb::InsertHyperedgeRequest>>,
     ) -> Result<Response<pb::BatchResponse>, Status> {
+        self.reap_idle_bulk();
+        self.touch_bulk_write();
         let mut stream = request.into_inner();
         let chunk_size = self.engine.config().max_batch.max(1);
         let mut processed: u32 = 0;
@@ -242,11 +290,13 @@ impl HypergraphEngineService for HypergraphService {
                 })
                 .await?;
                 errors.extend(failures);
+                self.touch_bulk_write();
             }
             if finished {
                 break;
             }
         }
+        self.touch_bulk_write();
         Ok(Response::new(pb::BatchResponse {
             processed_count: processed,
             all_succeeded: errors.is_empty(),
@@ -258,6 +308,7 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<pb::QueryTemporalRequest>,
     ) -> Result<Response<pb::QueryTemporalResponse>, Status> {
+        self.reap_idle_bulk();
         let started = Instant::now();
         let ranked = self.run_query(request.into_inner()).await?;
         Ok(Response::new(self.render(ranked, started).await?))
@@ -267,6 +318,7 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<pb::TraverseTemporalRequest>,
     ) -> Result<Response<pb::QueryTemporalResponse>, Status> {
+        self.reap_idle_bulk();
         let started = Instant::now();
         let ranked = self.run_traversal(request.into_inner()).await?;
         Ok(Response::new(self.render(ranked, started).await?))
@@ -276,6 +328,8 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<pb::DeleteHyperedgesRequest>,
     ) -> Result<Response<pb::DeleteHyperedgesResponse>, Status> {
+        self.reap_idle_bulk();
+        self.touch_bulk_write();
         let ids = request
             .into_inner()
             .hyperedge_ids
@@ -296,6 +350,7 @@ impl HypergraphEngineService for HypergraphService {
             Ok(deleted)
         })
         .await?;
+        self.touch_bulk_write();
         Ok(Response::new(pb::DeleteHyperedgesResponse {
             deleted_count,
         }))
@@ -307,6 +362,7 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<pb::QueryTemporalRequest>,
     ) -> Result<Response<Self::StreamTemporalContextStream>, Status> {
+        self.reap_idle_bulk();
         let ranked = self.run_query(request.into_inner()).await?;
         let (tx, rx) = mpsc::channel(STREAM_BUFFER);
         let engine = self.engine.clone();
@@ -327,6 +383,7 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<pb::StoreKvBlocksRequest>,
     ) -> Result<Response<pb::StoreKvBlocksResponse>, Status> {
+        self.reap_idle_bulk();
         let request = request.into_inner();
         let key = block_key(&request.block_hash)?;
         let layout = request
@@ -358,6 +415,7 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<pb::LoadKvBlocksRequest>,
     ) -> Result<Response<pb::LoadKvBlocksResponse>, Status> {
+        self.reap_idle_bulk();
         let key = block_key(&request.into_inner().block_hash)?;
         let kv = self.kv.clone();
         let response = blocking(move || {
@@ -378,6 +436,7 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         request: Request<pb::PlanKvEvictionsRequest>,
     ) -> Result<Response<pb::PlanKvEvictionsResponse>, Status> {
+        self.reap_idle_bulk();
         let request = request.into_inner();
         let now = match request.now_epoch {
             0 => unix_now(),
@@ -408,6 +467,7 @@ impl HypergraphEngineService for HypergraphService {
         &self,
         _request: Request<pb::HealthCheckRequest>,
     ) -> Result<Response<pb::HealthCheckResponse>, Status> {
+        self.reap_idle_bulk();
         Ok(Response::new(pb::HealthCheckResponse {
             healthy: true,
             uptime_seconds: self.started.elapsed().as_secs(),
@@ -415,10 +475,50 @@ impl HypergraphEngineService for HypergraphService {
         }))
     }
 
+    async fn begin_bulk_load(
+        &self,
+        _request: Request<pb::BeginBulkLoadRequest>,
+    ) -> Result<Response<pb::BeginBulkLoadResponse>, Status> {
+        self.reap_idle_bulk();
+        let engine = self.engine.clone();
+        blocking(move || engine.begin_bulk().map_err(engine_status)).await?;
+        self.mark_bulk_activity();
+        Ok(Response::new(pb::BeginBulkLoadResponse { success: true }))
+    }
+
+    async fn commit_bulk_load(
+        &self,
+        _request: Request<pb::CommitBulkLoadRequest>,
+    ) -> Result<Response<pb::CommitBulkLoadResponse>, Status> {
+        self.reap_idle_bulk();
+        let engine = self.engine.clone();
+        let seq = blocking(move || {
+            engine.commit_bulk().map_err(engine_status)?;
+            Ok(engine.last_sequence())
+        })
+        .await?;
+        self.clear_bulk_activity();
+        Ok(Response::new(pb::CommitBulkLoadResponse {
+            success: true,
+            sequence_id: seq as i64,
+        }))
+    }
+
+    async fn abort_bulk_load(
+        &self,
+        _request: Request<pb::AbortBulkLoadRequest>,
+    ) -> Result<Response<pb::AbortBulkLoadResponse>, Status> {
+        let engine = self.engine.clone();
+        blocking(move || engine.abort_bulk().map_err(engine_status)).await?;
+        self.clear_bulk_activity();
+        Ok(Response::new(pb::AbortBulkLoadResponse { success: true }))
+    }
+
     async fn trigger_checkpoint(
         &self,
         _request: Request<pb::CheckpointRequest>,
     ) -> Result<Response<pb::CheckpointResponse>, Status> {
+        self.reap_idle_bulk();
         let engine = self.engine.clone();
         let seq = blocking(move || {
             engine.checkpoint().map_err(engine_status)?;

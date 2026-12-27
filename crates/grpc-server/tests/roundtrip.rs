@@ -48,6 +48,7 @@ fn insert_request(label: &str, valid_from: i64, emb: &[f32]) -> pb::InsertHypere
     pb::InsertHyperedgeRequest {
         session_id: "test".into(),
         hyperedge: Some(payload(label, valid_from, emb)),
+        supersedes_edge_id: None,
     }
 }
 
@@ -69,6 +70,7 @@ fn query(dim: usize, top_k: u32) -> pb::QueryTemporalRequest {
         target_timestamp_epoch: 1_000_000,
         decay_lambda: 0.0,
         top_k,
+        known_at_ns: None,
     }
 }
 
@@ -341,6 +343,7 @@ fn record(
             }),
             ..Default::default()
         }),
+        supersedes_edge_id: None,
     }
 }
 

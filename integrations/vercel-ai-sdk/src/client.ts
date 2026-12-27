@@ -86,6 +86,12 @@ function scored(response: QueryTemporalResponse): ScoredEdge[] {
   return response.matchedEdges.map((edge, i) => fromPayload(edge, response.decayScores[i] ?? 0));
 }
 
+/** Nanosecond belief timestamps exceed `Number.MAX_SAFE_INTEGER`, so they travel as decimal strings. */
+function knownAtNs(knownAt: number | undefined): string | undefined {
+  if (knownAt === undefined) return undefined;
+  return (BigInt(knownAt) * 1_000_000_000n + 999_999_999n).toString();
+}
+
 /**
  * Client for `hypergraph.v1.HypergraphEngineService`.
  *
@@ -112,6 +118,7 @@ export class HypergraphClient {
       targetTimestampEpoch: options.asOf ?? nowEpoch(),
       decayLambda: options.decayLambda ?? 0,
       topK: options.topK ?? 10,
+      knownAtNs: knownAtNs(options.knownAt),
     };
   }
 
@@ -154,6 +161,7 @@ export class HypergraphClient {
       topK: options.topK ?? 10,
       order: wireOrder(options.order ?? "relevance"),
       eventTypes: options.eventTypes ?? [],
+      knownAtNs: knownAtNs(options.knownAt),
     });
     return scored(response);
   }

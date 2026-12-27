@@ -38,6 +38,7 @@ fn edge(i: usize) -> pb::InsertHyperedgeRequest {
             )),
             ..Default::default()
         }),
+        supersedes_edge_id: None,
     }
 }
 

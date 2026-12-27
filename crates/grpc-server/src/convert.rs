@@ -19,6 +19,7 @@ pub fn engine_status(err: EngineError) -> Status {
         EngineError::CapacityExceeded => Status::resource_exhausted(message),
         EngineError::Closed => Status::unavailable(message),
         EngineError::BatchAborted(_) => Status::aborted(message),
+        EngineError::FailedPrecondition(_) => Status::failed_precondition(message),
         EngineError::Io(_) | EngineError::Recovery(_) | EngineError::CheckpointCorrupt(_) => {
             Status::internal(message)
         }
@@ -105,7 +106,16 @@ pub fn edge_to_payload(
         }),
         confidence_score: edge.decay_weight,
         embedding_raw,
+        recorded_at_ns: Some(edge.recorded_at),
+        superseded_at_ns: edge.superseded_at,
     }
+}
+
+/// Converts an optional proto `known_at_ns` into the engine query value.
+/// Omitted means latest. Callers that only have integer seconds should pass
+/// end-of-second inclusive nanoseconds.
+pub fn known_at_from_pb(known_at_ns: Option<i64>) -> Option<i64> {
+    known_at_ns
 }
 
 /// Parses a protobuf block layout.

@@ -43,10 +43,18 @@ class NativeHypergraphEngine:
         embedding_buffer: bytes,
         confidence: float = 1.0,
         summary: Optional[str] = None,
+        *,
+        supersedes_edge_id: Optional[str] = None,
     ) -> str:
         """Raises ValueError when the buffer length is not a multiple of 4."""
     def query_temporal(
-        self, query_bytes: bytes, target_ts: int, decay_lambda: float = 0.0, top_k: int = 10
+        self,
+        query_bytes: bytes,
+        target_ts: int,
+        decay_lambda: float = 0.0,
+        top_k: int = 10,
+        *,
+        known_at: Optional[int] = None,
     ) -> list[ScoredHyperedge]: ...
     def traverse(
         self,
@@ -60,6 +68,7 @@ class NativeHypergraphEngine:
         event_types: Optional[list[str]] = None,
         *,
         with_embeddings: bool = False,
+        known_at: Optional[int] = None,
     ) -> list[ScoredHyperedge]:
         """Hyperedges within ``k_hops`` of the seeds valid at ``as_of``; ``top_k=0`` returns all.
 
@@ -92,6 +101,10 @@ class NativeHypergraphEngine:
     def has_kv_block(self, block_hash: bytes) -> bool: ...
     def kv_block_layout(self, block_hash: bytes) -> Optional[LayoutTuple]: ...
     def remove_kv_block(self, block_hash: bytes) -> bool: ...
+    def compact(self) -> None: ...
+    def begin_bulk(self) -> None: ...
+    def commit_bulk(self) -> None: ...
+    def abort_bulk(self) -> None: ...
     def plan_kv_evictions(self, decay_threshold: float, now: int) -> list[bytes]: ...
 
 def blake3_token_hash(token_ids: bytes, parent: Optional[bytes] = None) -> bytes: ...

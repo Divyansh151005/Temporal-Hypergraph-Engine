@@ -41,4 +41,8 @@ pub enum EngineError {
     /// The engine can no longer accept writes.
     #[error("engine closed")]
     Closed,
+    /// The request conflicts with the current engine state (for example a
+    /// second exclusive bulk-load).
+    #[error("failed precondition: {0}")]
+    FailedPrecondition(String),
 }

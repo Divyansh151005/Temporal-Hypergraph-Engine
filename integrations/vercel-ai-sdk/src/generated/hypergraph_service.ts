@@ -141,11 +141,21 @@ export interface HyperedgePayload {
   confidenceScore: number;
   /** Packed raw f32 array bytes (little-endian) */
   embeddingRaw: Buffer;
+  /** Server-assigned; ignored on insert */
+  recordedAtNs?:
+    | string
+    | undefined;
+  /** Present when the version is historical */
+  supersededAtNs?: string | undefined;
 }
 
 export interface InsertHyperedgeRequest {
   sessionId: string;
-  hyperedge?: HyperedgePayload | undefined;
+  hyperedge?:
+    | HyperedgePayload
+    | undefined;
+  /** Explicit backdated-correction target (decimal packed id). Empty = none. */
+  supersedesEdgeId?: string | undefined;
 }
 
 export interface InsertHyperedgeResponse {
@@ -168,6 +178,8 @@ export interface QueryTemporalRequest {
   /** Per day; 0 = engine default */
   decayLambda: number;
   topK: number;
+  /** Omitted = latest believed facts. Presence distinguishes omitted from 0. */
+  knownAtNs?: string | undefined;
 }
 
 export interface QueryTemporalResponse {
@@ -192,6 +204,30 @@ export interface TraverseTemporalRequest {
   order: TraversalOrder;
   /** Empty = all */
   eventTypes: string[];
+  /** Omitted = latest believed facts. Presence distinguishes omitted from 0. */
+  knownAtNs?: string | undefined;
+}
+
+export interface BeginBulkLoadRequest {
+}
+
+export interface BeginBulkLoadResponse {
+  success: boolean;
+}
+
+export interface CommitBulkLoadRequest {
+}
+
+export interface CommitBulkLoadResponse {
+  success: boolean;
+  sequenceId: number;
+}
+
+export interface AbortBulkLoadRequest {
+}
+
+export interface AbortBulkLoadResponse {
+  success: boolean;
 }
 
 export interface DeleteHyperedgesRequest {
@@ -499,6 +535,8 @@ function createBaseHyperedgePayload(): HyperedgePayload {
     temporalBoundary: undefined,
     confidenceScore: 0,
     embeddingRaw: Buffer.alloc(0),
+    recordedAtNs: undefined,
+    supersededAtNs: undefined,
   };
 }
 
@@ -524,6 +562,12 @@ export const HyperedgePayload: MessageFns<HyperedgePayload> = {
     }
     if (message.embeddingRaw.length !== 0) {
       writer.uint32(58).bytes(message.embeddingRaw);
+    }
+    if (message.recordedAtNs !== undefined) {
+      writer.uint32(64).int64(message.recordedAtNs);
+    }
+    if (message.supersededAtNs !== undefined) {
+      writer.uint32(72).int64(message.supersededAtNs);
     }
     return writer;
   },
@@ -597,6 +641,22 @@ export const HyperedgePayload: MessageFns<HyperedgePayload> = {
             message.embeddingRaw = Buffer.from(reader.bytes());
             continue;
           }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.recordedAtNs = reader.int64().toString();
+            continue;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.supersededAtNs = reader.int64().toString();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -636,6 +696,16 @@ export const HyperedgePayload: MessageFns<HyperedgePayload> = {
         : isSet(object.embedding_raw)
         ? Buffer.from(bytesFromBase64(object.embedding_raw))
         : Buffer.alloc(0),
+      recordedAtNs: isSet(object.recordedAtNs)
+        ? globalThis.String(object.recordedAtNs)
+        : isSet(object.recorded_at_ns)
+        ? globalThis.String(object.recorded_at_ns)
+        : undefined,
+      supersededAtNs: isSet(object.supersededAtNs)
+        ? globalThis.String(object.supersededAtNs)
+        : isSet(object.superseded_at_ns)
+        ? globalThis.String(object.superseded_at_ns)
+        : undefined,
     };
   },
 
@@ -662,6 +732,12 @@ export const HyperedgePayload: MessageFns<HyperedgePayload> = {
     if (message.embeddingRaw.length !== 0) {
       obj.embeddingRaw = base64FromBytes(message.embeddingRaw);
     }
+    if (message.recordedAtNs !== undefined) {
+      obj.recordedAtNs = message.recordedAtNs;
+    }
+    if (message.supersededAtNs !== undefined) {
+      obj.supersededAtNs = message.supersededAtNs;
+    }
     return obj;
   },
 
@@ -679,12 +755,14 @@ export const HyperedgePayload: MessageFns<HyperedgePayload> = {
       : undefined;
     message.confidenceScore = object.confidenceScore ?? 0;
     message.embeddingRaw = object.embeddingRaw ?? Buffer.alloc(0);
+    message.recordedAtNs = object.recordedAtNs ?? undefined;
+    message.supersededAtNs = object.supersededAtNs ?? undefined;
     return message;
   },
 };
 
 function createBaseInsertHyperedgeRequest(): InsertHyperedgeRequest {
-  return { sessionId: "", hyperedge: undefined };
+  return { sessionId: "", hyperedge: undefined, supersedesEdgeId: undefined };
 }
 
 export const InsertHyperedgeRequest: MessageFns<InsertHyperedgeRequest> = {
@@ -694,6 +772,9 @@ export const InsertHyperedgeRequest: MessageFns<InsertHyperedgeRequest> = {
     }
     if (message.hyperedge !== undefined) {
       HyperedgePayload.encode(message.hyperedge, writer.uint32(18).fork()).join();
+    }
+    if (message.supersedesEdgeId !== undefined) {
+      writer.uint32(26).string(message.supersedesEdgeId);
     }
     return writer;
   },
@@ -727,6 +808,14 @@ export const InsertHyperedgeRequest: MessageFns<InsertHyperedgeRequest> = {
             message.hyperedge = HyperedgePayload.decode(reader, reader.uint32());
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.supersedesEdgeId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -747,6 +836,11 @@ export const InsertHyperedgeRequest: MessageFns<InsertHyperedgeRequest> = {
         ? globalThis.String(object.session_id)
         : "",
       hyperedge: isSet(object.hyperedge) ? HyperedgePayload.fromJSON(object.hyperedge) : undefined,
+      supersedesEdgeId: isSet(object.supersedesEdgeId)
+        ? globalThis.String(object.supersedesEdgeId)
+        : isSet(object.supersedes_edge_id)
+        ? globalThis.String(object.supersedes_edge_id)
+        : undefined,
     };
   },
 
@@ -757,6 +851,9 @@ export const InsertHyperedgeRequest: MessageFns<InsertHyperedgeRequest> = {
     }
     if (message.hyperedge !== undefined) {
       obj.hyperedge = HyperedgePayload.toJSON(message.hyperedge);
+    }
+    if (message.supersedesEdgeId !== undefined) {
+      obj.supersedesEdgeId = message.supersedesEdgeId;
     }
     return obj;
   },
@@ -770,6 +867,7 @@ export const InsertHyperedgeRequest: MessageFns<InsertHyperedgeRequest> = {
     message.hyperedge = (object.hyperedge !== undefined && object.hyperedge !== null)
       ? HyperedgePayload.fromPartial(object.hyperedge)
       : undefined;
+    message.supersedesEdgeId = object.supersedesEdgeId ?? undefined;
     return message;
   },
 };
@@ -993,7 +1091,14 @@ export const BatchResponse: MessageFns<BatchResponse> = {
 };
 
 function createBaseQueryTemporalRequest(): QueryTemporalRequest {
-  return { sessionId: "", queryEmbeddingRaw: Buffer.alloc(0), targetTimestampEpoch: 0, decayLambda: 0, topK: 0 };
+  return {
+    sessionId: "",
+    queryEmbeddingRaw: Buffer.alloc(0),
+    targetTimestampEpoch: 0,
+    decayLambda: 0,
+    topK: 0,
+    knownAtNs: undefined,
+  };
 }
 
 export const QueryTemporalRequest: MessageFns<QueryTemporalRequest> = {
@@ -1012,6 +1117,9 @@ export const QueryTemporalRequest: MessageFns<QueryTemporalRequest> = {
     }
     if (message.topK !== 0) {
       writer.uint32(40).uint32(message.topK);
+    }
+    if (message.knownAtNs !== undefined) {
+      writer.uint32(48).int64(message.knownAtNs);
     }
     return writer;
   },
@@ -1069,6 +1177,14 @@ export const QueryTemporalRequest: MessageFns<QueryTemporalRequest> = {
             message.topK = reader.uint32();
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.knownAtNs = reader.int64().toString();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1108,6 +1224,11 @@ export const QueryTemporalRequest: MessageFns<QueryTemporalRequest> = {
         : isSet(object.top_k)
         ? globalThis.Number(object.top_k)
         : 0,
+      knownAtNs: isSet(object.knownAtNs)
+        ? globalThis.String(object.knownAtNs)
+        : isSet(object.known_at_ns)
+        ? globalThis.String(object.known_at_ns)
+        : undefined,
     };
   },
 
@@ -1128,6 +1249,9 @@ export const QueryTemporalRequest: MessageFns<QueryTemporalRequest> = {
     if (message.topK !== 0) {
       obj.topK = Math.round(message.topK);
     }
+    if (message.knownAtNs !== undefined) {
+      obj.knownAtNs = message.knownAtNs;
+    }
     return obj;
   },
 
@@ -1141,6 +1265,7 @@ export const QueryTemporalRequest: MessageFns<QueryTemporalRequest> = {
     message.targetTimestampEpoch = object.targetTimestampEpoch ?? 0;
     message.decayLambda = object.decayLambda ?? 0;
     message.topK = object.topK ?? 0;
+    message.knownAtNs = object.knownAtNs ?? undefined;
     return message;
   },
 };
@@ -1282,6 +1407,7 @@ function createBaseTraverseTemporalRequest(): TraverseTemporalRequest {
     topK: 0,
     order: 0,
     eventTypes: [],
+    knownAtNs: undefined,
   };
 }
 
@@ -1310,6 +1436,9 @@ export const TraverseTemporalRequest: MessageFns<TraverseTemporalRequest> = {
     }
     for (const v of message.eventTypes) {
       writer.uint32(66).string(v!);
+    }
+    if (message.knownAtNs !== undefined) {
+      writer.uint32(72).int64(message.knownAtNs);
     }
     return writer;
   },
@@ -1391,6 +1520,14 @@ export const TraverseTemporalRequest: MessageFns<TraverseTemporalRequest> = {
             message.eventTypes.push(reader.string());
             continue;
           }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.knownAtNs = reader.int64().toString();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1441,6 +1578,11 @@ export const TraverseTemporalRequest: MessageFns<TraverseTemporalRequest> = {
         : globalThis.Array.isArray(object?.event_types)
         ? object.event_types.map((e: any) => globalThis.String(e))
         : [],
+      knownAtNs: isSet(object.knownAtNs)
+        ? globalThis.String(object.knownAtNs)
+        : isSet(object.known_at_ns)
+        ? globalThis.String(object.known_at_ns)
+        : undefined,
     };
   },
 
@@ -1470,6 +1612,9 @@ export const TraverseTemporalRequest: MessageFns<TraverseTemporalRequest> = {
     if (message.eventTypes?.length) {
       obj.eventTypes = message.eventTypes;
     }
+    if (message.knownAtNs !== undefined) {
+      obj.knownAtNs = message.knownAtNs;
+    }
     return obj;
   },
 
@@ -1486,6 +1631,386 @@ export const TraverseTemporalRequest: MessageFns<TraverseTemporalRequest> = {
     message.topK = object.topK ?? 0;
     message.order = object.order ?? 0;
     message.eventTypes = object.eventTypes?.map((e) => e) || [];
+    message.knownAtNs = object.knownAtNs ?? undefined;
+    return message;
+  },
+};
+
+function createBaseBeginBulkLoadRequest(): BeginBulkLoadRequest {
+  return {};
+}
+
+export const BeginBulkLoadRequest: MessageFns<BeginBulkLoadRequest> = {
+  encode(_: BeginBulkLoadRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BeginBulkLoadRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseBeginBulkLoadRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(_: any): BeginBulkLoadRequest {
+    return {};
+  },
+
+  toJSON(_: BeginBulkLoadRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BeginBulkLoadRequest>, I>>(base?: I): BeginBulkLoadRequest {
+    return BeginBulkLoadRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BeginBulkLoadRequest>, I>>(_: I): BeginBulkLoadRequest {
+    const message = createBaseBeginBulkLoadRequest();
+    return message;
+  },
+};
+
+function createBaseBeginBulkLoadResponse(): BeginBulkLoadResponse {
+  return { success: false };
+}
+
+export const BeginBulkLoadResponse: MessageFns<BeginBulkLoadResponse> = {
+  encode(message: BeginBulkLoadResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.success !== false) {
+      writer.uint32(8).bool(message.success);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BeginBulkLoadResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseBeginBulkLoadResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.success = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): BeginBulkLoadResponse {
+    return { success: isSet(object.success) ? globalThis.Boolean(object.success) : false };
+  },
+
+  toJSON(message: BeginBulkLoadResponse): unknown {
+    const obj: any = {};
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BeginBulkLoadResponse>, I>>(base?: I): BeginBulkLoadResponse {
+    return BeginBulkLoadResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BeginBulkLoadResponse>, I>>(object: I): BeginBulkLoadResponse {
+    const message = createBaseBeginBulkLoadResponse();
+    message.success = object.success ?? false;
+    return message;
+  },
+};
+
+function createBaseCommitBulkLoadRequest(): CommitBulkLoadRequest {
+  return {};
+}
+
+export const CommitBulkLoadRequest: MessageFns<CommitBulkLoadRequest> = {
+  encode(_: CommitBulkLoadRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitBulkLoadRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCommitBulkLoadRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(_: any): CommitBulkLoadRequest {
+    return {};
+  },
+
+  toJSON(_: CommitBulkLoadRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitBulkLoadRequest>, I>>(base?: I): CommitBulkLoadRequest {
+    return CommitBulkLoadRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitBulkLoadRequest>, I>>(_: I): CommitBulkLoadRequest {
+    const message = createBaseCommitBulkLoadRequest();
+    return message;
+  },
+};
+
+function createBaseCommitBulkLoadResponse(): CommitBulkLoadResponse {
+  return { success: false, sequenceId: 0 };
+}
+
+export const CommitBulkLoadResponse: MessageFns<CommitBulkLoadResponse> = {
+  encode(message: CommitBulkLoadResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.success !== false) {
+      writer.uint32(8).bool(message.success);
+    }
+    if (message.sequenceId !== 0) {
+      writer.uint32(16).int64(message.sequenceId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommitBulkLoadResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCommitBulkLoadResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.success = reader.bool();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.sequenceId = longToNumber(reader.int64());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): CommitBulkLoadResponse {
+    return {
+      success: isSet(object.success) ? globalThis.Boolean(object.success) : false,
+      sequenceId: isSet(object.sequenceId)
+        ? globalThis.Number(object.sequenceId)
+        : isSet(object.sequence_id)
+        ? globalThis.Number(object.sequence_id)
+        : 0,
+    };
+  },
+
+  toJSON(message: CommitBulkLoadResponse): unknown {
+    const obj: any = {};
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    if (message.sequenceId !== 0) {
+      obj.sequenceId = Math.round(message.sequenceId);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CommitBulkLoadResponse>, I>>(base?: I): CommitBulkLoadResponse {
+    return CommitBulkLoadResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommitBulkLoadResponse>, I>>(object: I): CommitBulkLoadResponse {
+    const message = createBaseCommitBulkLoadResponse();
+    message.success = object.success ?? false;
+    message.sequenceId = object.sequenceId ?? 0;
+    return message;
+  },
+};
+
+function createBaseAbortBulkLoadRequest(): AbortBulkLoadRequest {
+  return {};
+}
+
+export const AbortBulkLoadRequest: MessageFns<AbortBulkLoadRequest> = {
+  encode(_: AbortBulkLoadRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AbortBulkLoadRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAbortBulkLoadRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(_: any): AbortBulkLoadRequest {
+    return {};
+  },
+
+  toJSON(_: AbortBulkLoadRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AbortBulkLoadRequest>, I>>(base?: I): AbortBulkLoadRequest {
+    return AbortBulkLoadRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AbortBulkLoadRequest>, I>>(_: I): AbortBulkLoadRequest {
+    const message = createBaseAbortBulkLoadRequest();
+    return message;
+  },
+};
+
+function createBaseAbortBulkLoadResponse(): AbortBulkLoadResponse {
+  return { success: false };
+}
+
+export const AbortBulkLoadResponse: MessageFns<AbortBulkLoadResponse> = {
+  encode(message: AbortBulkLoadResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.success !== false) {
+      writer.uint32(8).bool(message.success);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AbortBulkLoadResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAbortBulkLoadResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.success = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): AbortBulkLoadResponse {
+    return { success: isSet(object.success) ? globalThis.Boolean(object.success) : false };
+  },
+
+  toJSON(message: AbortBulkLoadResponse): unknown {
+    const obj: any = {};
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AbortBulkLoadResponse>, I>>(base?: I): AbortBulkLoadResponse {
+    return AbortBulkLoadResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AbortBulkLoadResponse>, I>>(object: I): AbortBulkLoadResponse {
+    const message = createBaseAbortBulkLoadResponse();
+    message.success = object.success ?? false;
     return message;
   },
 };
@@ -2797,6 +3322,37 @@ export const HypergraphEngineServiceService = {
       Buffer.from(DeleteHyperedgesResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): DeleteHyperedgesResponse => DeleteHyperedgesResponse.decode(value),
   },
+  beginBulkLoad: {
+    path: "/hypergraph.v1.HypergraphEngineService/BeginBulkLoad" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: BeginBulkLoadRequest): Buffer => Buffer.from(BeginBulkLoadRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): BeginBulkLoadRequest => BeginBulkLoadRequest.decode(value),
+    responseSerialize: (value: BeginBulkLoadResponse): Buffer =>
+      Buffer.from(BeginBulkLoadResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): BeginBulkLoadResponse => BeginBulkLoadResponse.decode(value),
+  },
+  commitBulkLoad: {
+    path: "/hypergraph.v1.HypergraphEngineService/CommitBulkLoad" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: CommitBulkLoadRequest): Buffer =>
+      Buffer.from(CommitBulkLoadRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CommitBulkLoadRequest => CommitBulkLoadRequest.decode(value),
+    responseSerialize: (value: CommitBulkLoadResponse): Buffer =>
+      Buffer.from(CommitBulkLoadResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CommitBulkLoadResponse => CommitBulkLoadResponse.decode(value),
+  },
+  abortBulkLoad: {
+    path: "/hypergraph.v1.HypergraphEngineService/AbortBulkLoad" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AbortBulkLoadRequest): Buffer => Buffer.from(AbortBulkLoadRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AbortBulkLoadRequest => AbortBulkLoadRequest.decode(value),
+    responseSerialize: (value: AbortBulkLoadResponse): Buffer =>
+      Buffer.from(AbortBulkLoadResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AbortBulkLoadResponse => AbortBulkLoadResponse.decode(value),
+  },
   /** --- vLLM KV-Cache Secondary Storage Tier RPCs --- */
   storeKvBlocks: {
     path: "/hypergraph.v1.HypergraphEngineService/StoreKVBlocks" as const,
@@ -2858,6 +3414,9 @@ export interface HypergraphEngineServiceServer extends UntypedServiceImplementat
   streamTemporalContext: handleServerStreamingCall<QueryTemporalRequest, HyperedgePayload>;
   traverseTemporalContext: handleUnaryCall<TraverseTemporalRequest, QueryTemporalResponse>;
   deleteHyperedges: handleUnaryCall<DeleteHyperedgesRequest, DeleteHyperedgesResponse>;
+  beginBulkLoad: handleUnaryCall<BeginBulkLoadRequest, BeginBulkLoadResponse>;
+  commitBulkLoad: handleUnaryCall<CommitBulkLoadRequest, CommitBulkLoadResponse>;
+  abortBulkLoad: handleUnaryCall<AbortBulkLoadRequest, AbortBulkLoadResponse>;
   /** --- vLLM KV-Cache Secondary Storage Tier RPCs --- */
   storeKvBlocks: handleUnaryCall<StoreKVBlocksRequest, StoreKVBlocksResponse>;
   loadKvBlocks: handleUnaryCall<LoadKVBlocksRequest, LoadKVBlocksResponse>;
@@ -2953,6 +3512,51 @@ export interface HypergraphEngineServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: DeleteHyperedgesResponse) => void,
+  ): ClientUnaryCall;
+  beginBulkLoad(
+    request: BeginBulkLoadRequest,
+    callback: (error: ServiceError | null, response: BeginBulkLoadResponse) => void,
+  ): ClientUnaryCall;
+  beginBulkLoad(
+    request: BeginBulkLoadRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: BeginBulkLoadResponse) => void,
+  ): ClientUnaryCall;
+  beginBulkLoad(
+    request: BeginBulkLoadRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: BeginBulkLoadResponse) => void,
+  ): ClientUnaryCall;
+  commitBulkLoad(
+    request: CommitBulkLoadRequest,
+    callback: (error: ServiceError | null, response: CommitBulkLoadResponse) => void,
+  ): ClientUnaryCall;
+  commitBulkLoad(
+    request: CommitBulkLoadRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: CommitBulkLoadResponse) => void,
+  ): ClientUnaryCall;
+  commitBulkLoad(
+    request: CommitBulkLoadRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: CommitBulkLoadResponse) => void,
+  ): ClientUnaryCall;
+  abortBulkLoad(
+    request: AbortBulkLoadRequest,
+    callback: (error: ServiceError | null, response: AbortBulkLoadResponse) => void,
+  ): ClientUnaryCall;
+  abortBulkLoad(
+    request: AbortBulkLoadRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AbortBulkLoadResponse) => void,
+  ): ClientUnaryCall;
+  abortBulkLoad(
+    request: AbortBulkLoadRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AbortBulkLoadResponse) => void,
   ): ClientUnaryCall;
   /** --- vLLM KV-Cache Secondary Storage Tier RPCs --- */
   storeKvBlocks(

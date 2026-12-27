@@ -21,6 +21,7 @@ pub mod ids;
 pub mod model;
 pub mod paged;
 pub mod payload;
+pub(crate) mod reclaim;
 pub mod sync;
 pub mod wal;
 

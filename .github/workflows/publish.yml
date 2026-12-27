@@ -176,7 +176,7 @@ jobs:
             exit 1
           fi
       - run: pipx run build --sdist --wheel "${{ matrix.dir }}" --outdir dist
-      - run: pipx run twine check --strict dist/*
+      - run: pipx run --spec twine==7.0.0 twine check --strict dist/*
       - uses: actions/upload-artifact@v4
         with:
           name: python-sdk-${{ matrix.name }}

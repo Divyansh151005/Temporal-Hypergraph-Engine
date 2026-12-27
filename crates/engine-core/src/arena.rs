@@ -72,13 +72,19 @@ impl BipartiteArena {
         }
     }
 
-    /// Live hyperedge by id (generation must match).
+    /// Occupied hyperedge by id (generation must match), including superseded versions.
     #[inline]
     pub fn hyperedge(&self, id: HyperedgeId) -> Option<&TemporalHyperedge> {
         match self.hyperedges.get(id.index as usize)? {
             Slot::Occupied(edge) if edge.id == id => Some(edge),
             _ => None,
         }
+    }
+
+    /// Currently believed hyperedge by id.
+    #[inline]
+    pub fn live_hyperedge(&self, id: HyperedgeId) -> Option<&TemporalHyperedge> {
+        self.hyperedge(id).filter(|edge| edge.is_latest())
     }
 
     /// Embedding attached to `edge`.
@@ -101,9 +107,12 @@ impl BipartiteArena {
         self.payloads.get(edge.payload_offset)
     }
 
-    /// Total UTF-8 bytes of live text payloads.
+    /// Total UTF-8 bytes of currently believed text payloads.
     pub fn payload_bytes(&self) -> u64 {
-        self.payloads.live_bytes()
+        self.iter_hyperedges()
+            .filter_map(|edge| self.payload(edge))
+            .map(|s| s.len() as u64)
+            .sum()
     }
 
     /// Number of live nodes.
@@ -124,22 +133,49 @@ impl BipartiteArena {
         })
     }
 
-    /// Iterates live hyperedges in slot order.
+    /// Iterates currently believed hyperedges in slot order.
     pub fn iter_hyperedges(&self) -> impl Iterator<Item = &TemporalHyperedge> + '_ {
+        self.iter_hyperedges_including_history()
+            .filter(|edge| edge.is_latest())
+    }
+
+    /// Iterates every occupied hyperedge, including superseded history.
+    pub fn iter_hyperedges_including_history(
+        &self,
+    ) -> impl Iterator<Item = &TemporalHyperedge> + '_ {
         self.hyperedges.iter().filter_map(|slot| match slot {
             Slot::Occupied(edge) => Some(edge),
             Slot::Vacant { .. } => None,
         })
     }
 
+    /// Whether `node` still has a currently believed incident hyperedge.
+    pub fn has_live_incident(&self, node: &TemporalNode) -> bool {
+        node.hyperedges
+            .iter()
+            .any(|id| self.live_hyperedge(*id).is_some())
+    }
+
     /// Breadth-first node -> hyperedge -> node expansion for `k_hops` hops,
-    /// returning every hyperedge valid at `as_of` that was reached, in
-    /// discovery order. Hyperedges not valid at `as_of` are not expanded.
+    /// returning every hyperedge valid at `as_of` and believed at `known_at`
+    /// that was reached, in discovery order.
     pub fn traverse(
         &self,
         start_nodes: &[NodeId],
         k_hops: usize,
         as_of: i64,
+        limit: usize,
+    ) -> Vec<TemporalHyperedge> {
+        self.traverse_known_at(start_nodes, k_hops, as_of, None, limit)
+    }
+
+    /// [`Self::traverse`] with an optional belief timestamp in Unix nanoseconds.
+    pub fn traverse_known_at(
+        &self,
+        start_nodes: &[NodeId],
+        k_hops: usize,
+        as_of: i64,
+        known_at: Option<i64>,
         limit: usize,
     ) -> Vec<TemporalHyperedge> {
         let mut out = Vec::new();
@@ -168,7 +204,7 @@ impl BipartiteArena {
                     let Some(edge) = self.hyperedge(edge_id) else {
                         continue;
                     };
-                    if !edge.is_valid_at(as_of) {
+                    if !edge.is_valid_at(as_of) || !edge.is_believed_at(known_at) {
                         continue;
                     }
                     out.push(edge.clone());
@@ -357,6 +393,8 @@ impl ArenaWriter {
                 decay_weight,
                 embedding,
                 summary,
+                recorded_at,
+                superseded_at,
                 ..
             } => {
                 if participants.is_empty() {
@@ -393,6 +431,8 @@ impl ArenaWriter {
                     } else {
                         NO_PAYLOAD
                     },
+                    recorded_at: *recorded_at,
+                    superseded_at: *superseded_at,
                 };
                 Self::place(&mut self.arena.hyperedges, id.index, edge)?;
                 self.arena.payloads.put(id.index, summary.clone());
@@ -404,7 +444,9 @@ impl ArenaWriter {
                         node.hyperedges.push(*id);
                     }
                 }
-                self.arena.live_hyperedges += 1;
+                if superseded_at.is_none() {
+                    self.arena.live_hyperedges += 1;
+                }
             }
             Mutation::UpdateValidity { id, valid_to } => {
                 let Some(Slot::Occupied(edge)) = self.arena.hyperedges.get(id.index as usize)
@@ -446,11 +488,29 @@ impl ArenaWriter {
                 self.arena.live_hyperedges -= 1;
                 Self::release(&mut self.free_hyperedges, id.index, id.generation);
             }
+            Mutation::Supersede { id, superseded_at } => {
+                let Some(Slot::Occupied(edge)) = self.arena.hyperedges.get(id.index as usize)
+                else {
+                    return apply_err(format!("supersede of missing hyperedge {id:?}"));
+                };
+                if edge.id != *id {
+                    return apply_err(format!("supersede of stale hyperedge {id:?}"));
+                }
+                if edge.superseded_at.is_some() {
+                    return apply_err(format!("hyperedge {id:?} is already superseded"));
+                }
+                if let Some(Slot::Occupied(edge)) = self.arena.hyperedges.get_mut(id.index as usize)
+                {
+                    edge.superseded_at = Some(*superseded_at);
+                }
+                self.arena.live_hyperedges -= 1;
+            }
+            Mutation::BeginBulk | Mutation::CommitBulk | Mutation::AbortBulk => {}
             Mutation::SoftDelete(DeleteTarget::Node(id)) => {
                 let Some(node) = self.arena.node(*id) else {
                     return apply_err(format!("delete of missing node {id:?}"));
                 };
-                if !node.hyperedges.is_empty() {
+                if self.arena.has_live_incident(node) {
                     return apply_err(format!("node {id:?} still has incident hyperedges"));
                 }
                 *self
@@ -501,6 +561,8 @@ mod tests {
             decay_weight: 1.0,
             embedding: Some(Arc::from(vec![from as f32])),
             summary: Some(Arc::from(format!("edge@{from}"))),
+            recorded_at: from,
+            superseded_at: None,
         })
         .unwrap();
         id
@@ -548,6 +610,8 @@ mod tests {
             decay_weight: 1.0,
             embedding: None,
             summary: None,
+            recorded_at: 0,
+            superseded_at: None,
         };
         assert!(w.apply(&bad).is_err());
         assert_eq!(w.arena().live_hyperedge_count(), 0);

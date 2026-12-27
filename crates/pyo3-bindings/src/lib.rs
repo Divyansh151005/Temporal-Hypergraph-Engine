@@ -43,7 +43,8 @@ fn engine_err(err: EngineError) -> PyErr {
         | EngineError::BatchAborted(_)
         | EngineError::Recovery(_)
         | EngineError::CheckpointCorrupt(_)
-        | EngineError::Closed => PyRuntimeError::new_err(message),
+        | EngineError::Closed
+        | EngineError::FailedPrecondition(_) => PyRuntimeError::new_err(message),
     }
 }
 
@@ -193,7 +194,7 @@ impl NativeHypergraphEngine {
 
     /// Inserts a hyperedge; `embedding_buffer` holds packed little-endian
     /// float32 values (empty for no embedding). Returns the hyperedge id.
-    #[pyo3(signature = (event_type, node_labels, valid_from, valid_to, embedding_buffer, confidence = 1.0, summary = None))]
+    #[pyo3(signature = (event_type, node_labels, valid_from, valid_to, embedding_buffer, confidence = 1.0, summary = None, *, supersedes_edge_id = None))]
     #[allow(clippy::too_many_arguments)]
     fn insert_hyperedge_fast(
         &self,
@@ -205,13 +206,20 @@ impl NativeHypergraphEngine {
         embedding_buffer: &Bound<'_, PyBytes>,
         confidence: f32,
         summary: Option<String>,
+        supersedes_edge_id: Option<&str>,
     ) -> PyResult<String> {
         let raw = embedding_buffer.as_bytes();
+        let supersedes = supersedes_edge_id
+            .map(parse_hyperedge_id)
+            .transpose()
+            .map_err(engine_err)?
+            .map(|id| id.to_u64());
         py.allow_threads(|| {
             let mut edge =
                 NewHyperedge::new(event_type, node_labels, valid_from).confidence(confidence);
             edge.valid_to = valid_to;
             edge.summary = summary;
+            edge.supersedes_edge_id = supersedes;
             if !raw.is_empty() {
                 edge.embedding = Some(decode_embedding_raw(raw).map_err(engine_err)?.into_owned());
             }
@@ -223,7 +231,7 @@ impl NativeHypergraphEngine {
     /// The `top_k` hyperedges valid at `target_ts`, ranked by
     /// `cosine * confidence * decay`. `decay_lambda` is per day; `0` uses the
     /// engine default.
-    #[pyo3(signature = (query_bytes, target_ts, decay_lambda = 0.0, top_k = 10))]
+    #[pyo3(signature = (query_bytes, target_ts, decay_lambda = 0.0, top_k = 10, *, known_at = None))]
     fn query_temporal<'py>(
         &self,
         py: Python<'py>,
@@ -231,11 +239,18 @@ impl NativeHypergraphEngine {
         target_ts: i64,
         decay_lambda: f32,
         top_k: usize,
+        known_at: Option<i64>,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let decay = self.decay_for(decay_lambda);
         let ranked = py.allow_threads(|| {
             let query = decode_embedding_raw(query_bytes).map_err(engine_err)?;
-            Ok::<_, PyErr>(self.engine.query_temporal(&query, target_ts, decay, top_k))
+            Ok::<_, PyErr>(self.engine.query_temporal_known_at(
+                &query,
+                target_ts,
+                known_at.map(engine_core::TemporalHyperedge::known_at_from_epoch_secs),
+                decay,
+                top_k,
+            ))
         })?;
         ranked
             .iter()
@@ -249,7 +264,7 @@ impl NativeHypergraphEngine {
     /// `top_k = 0` returns every match. Unknown seeds are ignored.
     #[pyo3(signature = (
         seed_labels, k_hops, as_of, query_bytes = None, decay_lambda = 0.0, top_k = 10,
-        chronological = false, event_types = None, *, with_embeddings = false
+        chronological = false, event_types = None, *, with_embeddings = false, known_at = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn traverse<'py>(
@@ -264,6 +279,7 @@ impl NativeHypergraphEngine {
         chronological: bool,
         event_types: Option<Vec<String>>,
         with_embeddings: bool,
+        known_at: Option<i64>,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let decay = self.decay_for(decay_lambda);
         let event_types = event_types.unwrap_or_default();
@@ -282,6 +298,7 @@ impl NativeHypergraphEngine {
                     TraversalOrder::Relevance
                 },
                 event_types: &event_types,
+                known_at: known_at.map(engine_core::TemporalHyperedge::known_at_from_epoch_secs),
                 ..TraversalQuery::new(&seed_labels, k_hops, as_of)
             };
             Ok::<_, PyErr>(self.engine.traverse_query(&query))
@@ -290,6 +307,21 @@ impl NativeHypergraphEngine {
             .iter()
             .map(|scored| self.scored_to_dict(py, scored, with_embeddings))
             .collect()
+    }
+
+    /// Starts an exclusive bulk load. Readers keep seeing the last published snapshot.
+    fn begin_bulk(&self, py: Python<'_>) -> PyResult<()> {
+        py.allow_threads(|| self.engine.begin_bulk().map_err(engine_err))
+    }
+
+    /// Publishes every mutation applied since `begin_bulk`.
+    fn commit_bulk(&self, py: Python<'_>) -> PyResult<()> {
+        py.allow_threads(|| self.engine.commit_bulk().map_err(engine_err))
+    }
+
+    /// Discards unpublished bulk mutations.
+    fn abort_bulk(&self, py: Python<'_>) -> PyResult<()> {
+        py.allow_threads(|| self.engine.abort_bulk().map_err(engine_err))
     }
 
     /// Removes a hyperedge from the live graph.
@@ -437,6 +469,11 @@ impl NativeHypergraphEngine {
     fn remove_kv_block(&self, py: Python<'_>, block_hash: &[u8]) -> PyResult<bool> {
         let key = block_key(block_hash)?;
         py.allow_threads(|| self.kv.remove(&key).map_err(kv_err))
+    }
+
+    /// Compacts live KV records into fresh segments.
+    fn compact(&self, py: Python<'_>) -> PyResult<()> {
+        py.allow_threads(|| self.kv.compact().map_err(kv_err))
     }
 
     /// Block hashes whose associated hyperedges' decayed relevance at `now`

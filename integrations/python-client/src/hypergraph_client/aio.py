@@ -74,9 +74,15 @@ class AsyncHypergraphClient:
         top_k: int = 10,
         decay_lambda: float = 0.0,
         session_id: str = "",
+        known_at: int | None = None,
     ) -> list[ScoredEdge]:
         request = query_request(
-            embedding, as_of=as_of, top_k=top_k, decay_lambda=decay_lambda, session_id=session_id
+            embedding,
+            as_of=as_of,
+            top_k=top_k,
+            decay_lambda=decay_lambda,
+            session_id=session_id,
+            known_at=known_at,
         )
         return scored_edges(await self._call(self._stub.QueryTemporalContext, request))
 
@@ -87,9 +93,15 @@ class AsyncHypergraphClient:
         as_of: int | None = None,
         top_k: int = 10,
         decay_lambda: float = 0.0,
+        known_at: int | None = None,
     ) -> AsyncIterator[ScoredEdge]:
         request = query_request(
-            embedding, as_of=as_of, top_k=top_k, decay_lambda=decay_lambda, session_id=""
+            embedding,
+            as_of=as_of,
+            top_k=top_k,
+            decay_lambda=decay_lambda,
+            session_id="",
+            known_at=known_at,
         )
         try:
             async for payload in self._stub.StreamTemporalContext(
@@ -110,6 +122,7 @@ class AsyncHypergraphClient:
         chronological: bool = False,
         event_types: Sequence[str] = (),
         decay_lambda: float = 0.0,
+        known_at: int | None = None,
     ) -> list[ScoredEdge]:
         request = traverse_request(
             seeds,
@@ -120,6 +133,7 @@ class AsyncHypergraphClient:
             chronological=chronological,
             event_types=event_types,
             decay_lambda=decay_lambda,
+            known_at=known_at,
         )
         return scored_edges(await self._call(self._stub.TraverseTemporalContext, request))
 

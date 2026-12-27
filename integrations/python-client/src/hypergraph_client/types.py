@@ -151,14 +151,19 @@ def query_request(
     top_k: int,
     decay_lambda: float,
     session_id: str,
+    known_at: int | None = None,
 ) -> pb.QueryTemporalRequest:
-    return pb.QueryTemporalRequest(
+    request = pb.QueryTemporalRequest(
         session_id=session_id,
         query_embedding_raw=to_f32_bytes(embedding),
         target_timestamp_epoch=now() if as_of is None else int(as_of),
         decay_lambda=decay_lambda,
         top_k=top_k,
     )
+    if known_at is not None:
+        # Integer seconds are treated as end-of-second inclusive.
+        request.known_at_ns = int(known_at) * 1_000_000_000 + 999_999_999
+    return request
 
 
 def traverse_request(
@@ -171,8 +176,9 @@ def traverse_request(
     chronological: bool,
     event_types: Sequence[str],
     decay_lambda: float,
+    known_at: int | None = None,
 ) -> pb.TraverseTemporalRequest:
-    return pb.TraverseTemporalRequest(
+    request = pb.TraverseTemporalRequest(
         seed_entity_ids=list(seeds),
         k_hops=k_hops,
         as_of_epoch=0 if as_of is None else int(as_of),
@@ -184,6 +190,9 @@ def traverse_request(
         ),
         event_types=list(event_types),
     )
+    if known_at is not None:
+        request.known_at_ns = int(known_at) * 1_000_000_000 + 999_999_999
+    return request
 
 
 def scored_edges(response: pb.QueryTemporalResponse) -> list[ScoredEdge]:

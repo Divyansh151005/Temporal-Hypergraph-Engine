@@ -52,6 +52,11 @@ pub struct TemporalHyperedge {
     pub embedding_offset: u64,
     /// Offset into the payload arena, or [`NO_PAYLOAD`].
     pub payload_offset: u32,
+    /// Server-assigned belief start in monotonic clamped Unix nanoseconds.
+    /// `i64` nanoseconds cover timestamps through the year 2262.
+    pub recorded_at: i64,
+    /// Belief end in monotonic clamped Unix nanoseconds; `None` while current.
+    pub superseded_at: Option<i64>,
 }
 
 impl TemporalHyperedge {
@@ -59,6 +64,33 @@ impl TemporalHyperedge {
     #[inline]
     pub fn is_valid_at(&self, timestamp: i64) -> bool {
         self.valid_from <= timestamp && self.valid_to.map_or(true, |end| timestamp < end)
+    }
+
+    /// Whether this version is the latest believed fact.
+    #[inline]
+    pub fn is_latest(&self) -> bool {
+        self.superseded_at.is_none()
+    }
+
+    /// Whether the fact was believed at `known_at_ns`.
+    ///
+    /// `None` means latest (`superseded_at.is_none()`). A provided timestamp
+    /// uses the half-open window `recorded_at <= known_at < superseded_at`.
+    #[inline]
+    pub fn is_believed_at(&self, known_at_ns: Option<i64>) -> bool {
+        match known_at_ns {
+            None => self.is_latest(),
+            Some(known_at) => {
+                self.recorded_at <= known_at
+                    && self.superseded_at.map_or(true, |end| known_at < end)
+            }
+        }
+    }
+
+    /// Converts integer Unix seconds to end-of-second inclusive nanoseconds.
+    pub fn known_at_from_epoch_secs(secs: i64) -> i64 {
+        secs.saturating_mul(1_000_000_000)
+            .saturating_add(999_999_999)
     }
 
     /// Whether an embedding is attached.
@@ -80,7 +112,10 @@ mod tests {
 
     #[test]
     fn hyperedge_fits_memory_budget() {
-        assert!(std::mem::size_of::<TemporalHyperedge>() <= 128);
+        // Bitemporal fields (`recorded_at`, `superseded_at`) plus retained
+        // superseded versions grow history; the old 128-byte live-edge budget
+        // no longer holds. Non-audit TTL / hard-purge is deferred to v2.2.0.
+        assert!(std::mem::size_of::<TemporalHyperedge>() <= 160);
         assert!(std::mem::size_of::<TemporalNode>() <= 128);
     }
 
@@ -96,6 +131,8 @@ mod tests {
             decay_weight: 1.0,
             embedding_offset: NO_EMBEDDING,
             payload_offset: NO_PAYLOAD,
+            recorded_at: 0,
+            superseded_at: None,
         };
         assert!(!edge.is_valid_at(9));
         assert!(edge.is_valid_at(10));

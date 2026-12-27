@@ -223,3 +223,135 @@ fn eviction_plan_follows_temporal_decay() {
     assert!(plan_kv_evictions(&engine, &store, 0.0, now).is_empty());
     assert_eq!(plan_kv_evictions(&engine, &store, 2.0, now).len(), 4);
 }
+
+#[test]
+fn compaction_reclaims_dead_records_and_never_reuses_segment_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = KvStoreConfig {
+        segment_bytes: 1024,
+        min_dead_bytes: 1,
+        ..KvStoreConfig::default()
+    };
+    let store = KvBlockStore::open(dir.path(), config.clone()).unwrap();
+    for i in 0..12u8 {
+        store
+            .store(&key(i), &block(i as u64, 64), TINY, &[])
+            .unwrap();
+    }
+    for i in 0..10u8 {
+        assert!(store.remove(&key(i)).unwrap());
+    }
+    store.compact().unwrap();
+    assert!(store.contains(&key(10)));
+    assert!(store.contains(&key(11)));
+    assert!(!store.contains(&key(0)));
+    let manifest = std::fs::read_to_string(dir.path().join("segments.manifest")).unwrap();
+    assert!(manifest.contains("next_segment_id="));
+    let next: u32 = manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("next_segment_id="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    drop(store);
+
+    let store = KvBlockStore::open(dir.path(), config).unwrap();
+    assert_eq!(
+        store.get(&key(10)).unwrap().bytes(),
+        block(10, 64).as_slice()
+    );
+    store.store(&key(20), &block(20, 64), TINY, &[]).unwrap();
+    let files: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".v3kv"))
+        .collect();
+    for name in files {
+        let id: u32 = name
+            .trim_start_matches("seg-")
+            .trim_end_matches(".v3kv")
+            .parse()
+            .unwrap();
+        assert!(id < next || id >= next.saturating_sub(8));
+    }
+}
+
+#[test]
+fn compaction_keeps_directory_bytes_from_growing_without_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = KvBlockStore::open(
+        dir.path(),
+        KvStoreConfig {
+            segment_bytes: 1024,
+            min_dead_bytes: 1,
+            ..KvStoreConfig::default()
+        },
+    )
+    .unwrap();
+    let mut sizes = Vec::new();
+    for round in 0..8u8 {
+        for i in 0..6u8 {
+            store
+                .store(
+                    &key(i),
+                    &block((round as u64) * 10 + i as u64, 64),
+                    TINY,
+                    &[],
+                )
+                .unwrap();
+        }
+        for i in 0..5u8 {
+            store.remove(&key(i)).unwrap();
+        }
+        store.compact().unwrap();
+        let bytes: u64 = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().metadata().unwrap().len())
+            .sum();
+        sizes.push(bytes);
+    }
+    assert!(
+        sizes.last().copied().unwrap() <= sizes[2] * 3,
+        "compacted directory grew without bound: {sizes:?}"
+    );
+}
+
+#[test]
+fn reopen_after_compact_ignores_retired_segment_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = KvStoreConfig {
+        segment_bytes: 1024,
+        min_dead_bytes: 1,
+        ..KvStoreConfig::default()
+    };
+    let store = KvBlockStore::open(dir.path(), config.clone()).unwrap();
+    for i in 0..8u8 {
+        store
+            .store(&key(i), &block(i as u64, 64), TINY, &[])
+            .unwrap();
+    }
+    let retired: Vec<(std::path::PathBuf, Vec<u8>)> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.unwrap().path();
+            (path.extension().is_some_and(|ext| ext == "v3kv"))
+                .then(|| (path.clone(), std::fs::read(&path).unwrap()))
+        })
+        .collect();
+    for i in 0..6u8 {
+        store.remove(&key(i)).unwrap();
+    }
+    store.compact().unwrap();
+    drop(store);
+    for (path, bytes) in &retired {
+        if !path.exists() {
+            std::fs::write(path, bytes).unwrap();
+        }
+    }
+    let store = KvBlockStore::open(dir.path(), config).unwrap();
+    assert!(store.contains(&key(6)));
+    assert!(store.contains(&key(7)));
+    assert!(!store.contains(&key(0)));
+    store.store(&key(30), &block(30, 64), TINY, &[]).unwrap();
+    assert_eq!(store.get(&key(7)).unwrap().bytes(), block(7, 64).as_slice());
+}

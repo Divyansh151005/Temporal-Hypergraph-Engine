@@ -188,7 +188,7 @@ Absolute F1 is low because the graph contenders return a fixed context of up to 
 </details>
 
 > [!NOTE]
-> **Memory behavior.** Append-only segment storage uses file-backed pages. During the soak, resident memory grew by 618 MiB of file-backed pages, matching the 630 MiB of KV data appended, while anonymous heap grew by 0.2 MiB and VRAM by 0 B. Segment compaction is scheduled for v2.1.0.
+> **Memory behavior.** Append-only segment storage uses file-backed pages. During the soak, resident memory grew by 618 MiB of file-backed pages, matching the 630 MiB of KV data appended, while anonymous heap grew by 0.2 MiB and VRAM by 0 B. Segment compaction reclaims dead KV records when live bytes fall below half of stored bytes and dead bytes exceed the configured floor.
 
 ### 5. Scaling with dataset size
 
@@ -444,10 +444,11 @@ On a Tesla T4 soak of Qwen2.5-1.5B (500 generations, a 32-block offload/restore 
 - [x] Lock-free temporal hypergraph core with WAL durability (v2.0)
 - [x] PyO3 and gRPC access, LangChain / LlamaIndex / Vercel AI SDK integrations
 - [x] Bit-exact KV block offload verified beside vLLM on CUDA
-- [ ] Segment compaction for the append-only KV store (v2.1.0)
+- [x] Segment compaction for the append-only KV store (v2.1.0)
 - [ ] Registration as a vLLM KV connector
-- [ ] Background snapshot reclaimer to take memory reclamation off the read path
-- [ ] Publish-on-demand bulk-load mode to flatten copy-on-write cost on large graphs
+- [x] Background snapshot reclaimer to take memory reclamation off the read path
+- [x] Publish-on-demand bulk-load mode to flatten copy-on-write cost on large graphs
+- [x] Bitemporal `known_at` queries; delete/retract retains arena history (hard-purge deferred to v2.2.0)
 
 ## 🗂 Repository layout
 

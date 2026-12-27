@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub use format::{
     Corruption, CorruptionKind, Frame, FrameReader, OpCode, WalFrameHeader, LEGACY_WAL_MAGIC_V1,
-    WAL_HEADER_LEN, WAL_MAGIC,
+    WAL_HEADER_LEN, WAL_MAGIC, WAL_MAGIC_V3,
 };
 pub use record::{DeleteTarget, Mutation};
 pub use recovery::{replay_bytes, replay_segment, CommittedBatch, SegmentReplay};

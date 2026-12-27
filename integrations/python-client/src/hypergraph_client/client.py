@@ -78,10 +78,16 @@ class HypergraphClient:
         top_k: int = 10,
         decay_lambda: float = 0.0,
         session_id: str = "",
+        known_at: int | None = None,
     ) -> list[ScoredEdge]:
         """Global similarity search ranked by ``cosine * confidence * decay``."""
         request = query_request(
-            embedding, as_of=as_of, top_k=top_k, decay_lambda=decay_lambda, session_id=session_id
+            embedding,
+            as_of=as_of,
+            top_k=top_k,
+            decay_lambda=decay_lambda,
+            session_id=session_id,
+            known_at=known_at,
         )
         return scored_edges(self._call(self._stub.QueryTemporalContext, request))
 
@@ -92,10 +98,16 @@ class HypergraphClient:
         as_of: int | None = None,
         top_k: int = 10,
         decay_lambda: float = 0.0,
+        known_at: int | None = None,
     ) -> Iterator[ScoredEdge]:
         """Like :meth:`query`, streamed edge by edge (scores are not streamed)."""
         request = query_request(
-            embedding, as_of=as_of, top_k=top_k, decay_lambda=decay_lambda, session_id=""
+            embedding,
+            as_of=as_of,
+            top_k=top_k,
+            decay_lambda=decay_lambda,
+            session_id="",
+            known_at=known_at,
         )
         try:
             for payload in self._stub.StreamTemporalContext(
@@ -116,6 +128,7 @@ class HypergraphClient:
         chronological: bool = False,
         event_types: Sequence[str] = (),
         decay_lambda: float = 0.0,
+        known_at: int | None = None,
     ) -> list[ScoredEdge]:
         """Hyperedges within ``k_hops`` of ``seeds`` valid at ``as_of`` (default now).
 
@@ -131,6 +144,7 @@ class HypergraphClient:
             chronological=chronological,
             event_types=event_types,
             decay_lambda=decay_lambda,
+            known_at=known_at,
         )
         return scored_edges(self._call(self._stub.TraverseTemporalContext, request))
 

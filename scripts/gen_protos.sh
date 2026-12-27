@@ -50,6 +50,76 @@ gen_ts() {
     --ts_proto_out="$out" \
     --ts_proto_opt=outputServices=grpc-js,esModuleInterop=true,env=node,forceLong=number,useOptionals=messages,importSuffix=.js \
     "$PROTO"
+  # Nanosecond belief timestamps exceed Number.MAX_SAFE_INTEGER; keep those
+  # int64 fields as decimal strings instead of forceLong=number.
+  "$PYTHON" - "$out/hypergraph_service.ts" <<'EOF'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+# Field types
+text = text.replace(
+    """  recordedAtNs?:
+    | number
+    | undefined;""",
+    """  recordedAtNs?:
+    | string
+    | undefined;""",
+)
+text = text.replace("supersededAtNs?: number | undefined;", "supersededAtNs?: string | undefined;")
+text = text.replace("knownAtNs?: number | undefined;", "knownAtNs?: string | undefined;")
+text = text.replace(
+    "message.recordedAtNs = longToNumber(reader.int64());",
+    "message.recordedAtNs = reader.int64().toString();",
+)
+text = text.replace(
+    "message.supersededAtNs = longToNumber(reader.int64());",
+    "message.supersededAtNs = reader.int64().toString();",
+)
+text = text.replace(
+    "message.knownAtNs = longToNumber(reader.int64());",
+    "message.knownAtNs = reader.int64().toString();",
+)
+text = text.replace(
+    """      recordedAtNs: isSet(object.recordedAtNs)
+        ? globalThis.Number(object.recordedAtNs)
+        : isSet(object.recorded_at_ns)
+        ? globalThis.Number(object.recorded_at_ns)
+        : undefined,""",
+    """      recordedAtNs: isSet(object.recordedAtNs)
+        ? globalThis.String(object.recordedAtNs)
+        : isSet(object.recorded_at_ns)
+        ? globalThis.String(object.recorded_at_ns)
+        : undefined,""",
+)
+text = text.replace(
+    """      supersededAtNs: isSet(object.supersededAtNs)
+        ? globalThis.Number(object.supersededAtNs)
+        : isSet(object.superseded_at_ns)
+        ? globalThis.Number(object.superseded_at_ns)
+        : undefined,""",
+    """      supersededAtNs: isSet(object.supersededAtNs)
+        ? globalThis.String(object.supersededAtNs)
+        : isSet(object.superseded_at_ns)
+        ? globalThis.String(object.superseded_at_ns)
+        : undefined,""",
+)
+text = text.replace(
+    """      knownAtNs: isSet(object.knownAtNs)
+        ? globalThis.Number(object.knownAtNs)
+        : isSet(object.known_at_ns)
+        ? globalThis.Number(object.known_at_ns)
+        : undefined,""",
+    """      knownAtNs: isSet(object.knownAtNs)
+        ? globalThis.String(object.knownAtNs)
+        : isSet(object.known_at_ns)
+        ? globalThis.String(object.known_at_ns)
+        : undefined,""",
+)
+text = text.replace("obj.recordedAtNs = Math.round(message.recordedAtNs);", "obj.recordedAtNs = message.recordedAtNs;")
+text = text.replace("obj.supersededAtNs = Math.round(message.supersededAtNs);", "obj.supersededAtNs = message.supersededAtNs;")
+text = text.replace("obj.knownAtNs = Math.round(message.knownAtNs);", "obj.knownAtNs = message.knownAtNs;")
+path.write_text(text)
+EOF
   echo "typescript stubs -> $out"
 }
 

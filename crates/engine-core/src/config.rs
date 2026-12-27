@@ -28,6 +28,9 @@ pub struct EngineConfig {
     pub decay: DecayConfig,
     /// Largest accepted hyperedge summary, in UTF-8 bytes.
     pub max_summary_bytes: usize,
+    // Delete/retract retains superseded versions in the arena. History grows
+    // monotonically with corrections; non-audit TTL / hard-purge is deferred
+    // to v2.2.0.
 }
 
 impl Default for EngineConfig {
