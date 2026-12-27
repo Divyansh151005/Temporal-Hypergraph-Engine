@@ -14,20 +14,36 @@ SERVER_BINARY = "hypergraph-server"
 
 
 def find_server_binary() -> Path | None:
-    """``$HYPERGRAPH_SERVER_BIN``, else the newest ``target/{release,debug}`` build
-    found above the working directory or this package, else ``PATH``."""
+    """``$HYPERGRAPH_SERVER_BIN``, else ``target/release``, else ``PATH``.
+
+    A newer ``target/debug`` binary is never selected silently. If only a debug
+    build exists, this prints a loud warning and returns that path so local
+    development still works; benchmark harnesses fail closed on debug builds.
+    """
     explicit = os.environ.get("HYPERGRAPH_SERVER_BIN")
     if explicit:
         return Path(explicit) if Path(explicit).exists() else None
-    candidates: list[Path] = []
+    release: list[Path] = []
+    debug: list[Path] = []
     for start in (Path.cwd(), Path(__file__).resolve()):
         for directory in (start, *start.parents):
-            for profile in ("release", "debug"):
-                candidate = directory / "target" / profile / SERVER_BINARY
-                if candidate.exists():
-                    candidates.append(candidate)
-    if candidates:
-        return max(candidates, key=lambda p: p.stat().st_mtime)
+            release_candidate = directory / "target" / "release" / SERVER_BINARY
+            debug_candidate = directory / "target" / "debug" / SERVER_BINARY
+            if release_candidate.exists():
+                release.append(release_candidate)
+            if debug_candidate.exists():
+                debug.append(debug_candidate)
+    if release:
+        return max(release, key=lambda p: p.stat().st_mtime)
+    if debug:
+        chosen = max(debug, key=lambda p: p.stat().st_mtime)
+        print(
+            f"WARNING: target/release/{SERVER_BINARY} is missing; found only debug build {chosen}. "
+            "Benchmarks must use a release server (`cargo build --release -p grpc-server`).",
+            file=__import__("sys").stderr,
+            flush=True,
+        )
+        return chosen
     on_path = shutil.which(SERVER_BINARY)
     return Path(on_path) if on_path else None
 

@@ -223,6 +223,10 @@ pub struct LatencySummary {
     pub mean_us: f64,
     /// Median, µs.
     pub p50_us: f64,
+    /// 90th percentile, µs.
+    pub p90_us: f64,
+    /// 95th percentile, µs.
+    pub p95_us: f64,
     /// 99th percentile, µs.
     pub p99_us: f64,
     /// 99.9th percentile, µs.
@@ -239,6 +243,8 @@ impl LatencySummary {
             count: h.len(),
             mean_us: h.mean() / 1_000.0,
             p50_us: us(h.value_at_quantile(0.50)),
+            p90_us: us(h.value_at_quantile(0.90)),
+            p95_us: us(h.value_at_quantile(0.95)),
             p99_us: us(h.value_at_quantile(0.99)),
             p999_us: us(h.value_at_quantile(0.999)),
             max_us: us(h.max()),

@@ -1,0 +1,5 @@
+[project]
+name = "thg-phase3-mem0"
+version = "0.0.0"
+requires-python = ">=3.11"
+dependencies = ["mem0ai"]

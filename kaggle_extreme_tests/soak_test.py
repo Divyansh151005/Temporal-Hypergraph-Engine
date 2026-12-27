@@ -4,10 +4,11 @@ the Rust engine, sampling process RSS and device VRAM to detect leaks.
 Run with VLLM_ENABLE_V1_MULTIPROCESSING=0 so vLLM lives in this process and the
 RSS / CUDA readings cover both vLLM and the offloader.
 
-The KV store appends records to mmap'd segment files and `remove_kv_block` does
-not reclaim record space, so file-backed RSS grows by the bytes appended. The
-leak check therefore uses anonymous RSS (heap) and reports file-backed growth
-against the bytes the store appended.
+The KV store appends records to mmap'd segment files. Automatic compaction
+runs when live/(live+dead) < 0.5 and dead >= 64 MiB. COMPACT_MODE=auto|explicit|off
+selects that path, an explicit compact() after each cycle, or neither. The leak
+check uses anonymous RSS (heap) and reports file-backed growth against appended
+KV bytes, compaction trigger counts and pause p50/p99.
 """
 
 import json
@@ -25,7 +26,7 @@ import hypergraph_engine_native as native
 from hypergraph_offloader import HypergraphKVOffloader, KvLayout
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
-ITERATIONS = 500
+ITERATIONS = int(os.environ.get("SOAK_ITERATIONS", "500"))
 OFFLOAD_EVERY = 10
 SAMPLE_EVERY = 50
 BASELINE_ITERATION = 50
@@ -34,6 +35,8 @@ MAX_TOKENS = 64
 RSS_GROWTH_LIMIT = 256 << 20
 VRAM_GROWTH_LIMIT = 64 << 20
 SUMMARY_PATH = "/kaggle/working/soak_summary.json" if os.path.isdir("/kaggle/working") else "soak_summary.json"
+COMPACT_MODE = os.environ.get("COMPACT_MODE", "auto")
+MIN_DEAD_BYTES = 64 << 20
 
 # Qwen2.5-1.5B: 28 layers, 2 KV heads, head_dim 128. T4 has no bfloat16.
 QWEN_1_5B_FP16 = KvLayout(num_layers=28, block_size=16, num_heads=2, head_dim=128, dtype=torch.float16)
@@ -110,6 +113,12 @@ class OffloadCycler:
         self.leftover_blocks = 0
         self.offload_secs = 0.0
         self.restore_secs = 0.0
+        self.compact_supported = hasattr(self.engine, "compact")
+        self.compact_mode = COMPACT_MODE if self.compact_supported else "off"
+        self.compaction = "supported" if self.compact_supported else "not_supported_on_ref"
+        self.compact_triggers = 0
+        self.compact_pauses = []
+        self.dead_bytes_est = 0
 
     def cycle(self, iteration: int) -> None:
         edge_id = self.engine.insert_hyperedge_fast(
@@ -136,10 +145,31 @@ class OffloadCycler:
                 self.mismatches += 1
         self.restore_secs += time.perf_counter() - start
 
+        before_segments = self.engine.stats().get("kv_segments", 0)
+        t_remove = time.perf_counter()
         for key, _ in blocks:
             self.engine.remove_kv_block(key)
             if self.engine.has_kv_block(key):
                 self.leftover_blocks += 1
+        self.dead_bytes_est += len(blocks) * QWEN_1_5B_FP16.expected_bytes
+        if self.compact_mode == "explicit" and self.dead_bytes_est >= MIN_DEAD_BYTES:
+            if not hasattr(self.engine, "compact"):
+                self.compaction = "not_supported_on_ref"
+            else:
+                t0 = time.perf_counter()
+                self.engine.compact()
+                self.compact_pauses.append(time.perf_counter() - t0)
+                self.compact_triggers += 1
+                self.dead_bytes_est = 0
+        elif self.compact_mode == "auto":
+            after_segments = self.engine.stats().get("kv_segments", 0)
+            pause = time.perf_counter() - t_remove
+            if after_segments < before_segments or pause > 0.05:
+                # remove_kv_block may have auto-compacted; record the pause.
+                if after_segments != before_segments or self.dead_bytes_est >= MIN_DEAD_BYTES:
+                    self.compact_triggers += 1
+                    self.compact_pauses.append(pause)
+                    self.dead_bytes_est = 0
         self.engine.soft_delete_hyperedge(edge_id)
         self.cycles += 1
         self.blocks_moved += len(blocks)
@@ -214,7 +244,8 @@ def main() -> int:
             record(iteration)
     cycler.offloader.close()
 
-    baseline = next(s for s in samples if s["iteration"] == BASELINE_ITERATION)
+    baseline_iter = BASELINE_ITERATION if any(s["iteration"] == BASELINE_ITERATION for s in samples) else samples[0]["iteration"]
+    baseline = next(s for s in samples if s["iteration"] == baseline_iter)
     final = samples[-1]
     rss_growth = final["rss_bytes"] - baseline["rss_bytes"]
     vram_growth = final["vram_used_bytes"] - baseline["vram_used_bytes"]
@@ -256,6 +287,15 @@ def main() -> int:
         "checks": checks,
         "passed": passed,
         "samples": samples,
+        "compact_mode": cycler.compact_mode,
+        "compaction": cycler.compaction,
+        "git_sha": os.environ.get("SOURCE_SHA", ""),
+        "compact_triggers": cycler.compact_triggers,
+        "compact_pause_p50_secs": (sorted(cycler.compact_pauses)[len(cycler.compact_pauses) // 2]
+                                   if cycler.compact_pauses else 0.0),
+        "compact_pause_p99_secs": (sorted(cycler.compact_pauses)[max(0, int(0.99 * len(cycler.compact_pauses)) - 1)]
+                                   if cycler.compact_pauses else 0.0),
+        "kv_stats": cycler.engine.stats(),
     }
     with open(SUMMARY_PATH, "w") as f:
         json.dump(summary, f, indent=2)

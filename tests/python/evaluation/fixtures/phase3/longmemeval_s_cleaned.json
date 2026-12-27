@@ -1,0 +1,17 @@
+[
+  {
+    "question_id": "lme-1",
+    "question_type": "knowledge-update",
+    "question": "Where does Ada work now?",
+    "answer": "Globex",
+    "haystack_sessions": [[{"role": "user", "content": "Ada works at Globex."}]],
+    "answer_session_ids": ["s1"]
+  },
+  {
+    "question_id": "lme-2_abs",
+    "question_type": "single-session-user",
+    "question": "What is Ada's passport number?",
+    "answer": "",
+    "haystack_sessions": [[{"role": "user", "content": "Ada works at Globex."}]]
+  }
+]

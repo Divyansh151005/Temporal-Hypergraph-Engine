@@ -1,0 +1,114 @@
+"""Track 5 generator determinism and scoring formulas."""
+
+from hypergraph_evaluation.datasets.locomo import gold_answer, load_locomo
+from hypergraph_evaluation.track5.generate import generate_corpus
+from hypergraph_evaluation.track5.score import score_question, summarize
+from pathlib import Path
+
+
+def test_heuristic_extract_records_surface_aliases():
+    from hypergraph_evaluation.adapters.base import Turn
+    from hypergraph_evaluation.extract.pipeline import heuristic_extract
+
+    turns = [Turn("legal_amendments-2", "t0", "user", "Ines Cho",
+                  "Ines Cho at Vesper LLP recorded AMENDED_CLAUSE involving Ines Cho, Vesper LLP, Clause 12, Master Agreement.",
+                  1, {})]
+    facts = heuristic_extract(turns)
+    aliases = facts[0]["aliases"]
+    assert aliases["Vesper LLP"] == "ent:vesper_llp"
+
+
+def test_generator_is_deterministic():
+    a = generate_corpus("smoke", seed=7)
+    b = generate_corpus("smoke", seed=7)
+    assert a["sha256"] == b["sha256"]
+    assert len(a["scenarios"]) == 5
+    assert len(a["questions"]) >= 20
+
+
+def test_score_nary_and_abstention():
+    q = {"id": "q", "gold": "UNKNOWN", "unanswerable": True, "gold_ids": [], "type": "unanswerable"}
+    row = score_question(q, "UNKNOWN", [], [])
+    assert row["abstention"] == 1.0
+    summary = summarize([row], seed=7)
+    assert summary["abstention"]["point"] == 1.0
+    assert summary["stale_fact_rate"]["point"] == 0.0
+    assert summary["mean_context_tokens"] == 0.0
+
+
+def test_phantom_leakage_and_stale_fact_rates():
+    ledger = [
+        {
+            "id": "0",
+            "fact_id": "f0",
+            "text": "Ines Cho at Vesper LLP recorded AMENDED_CLAUSE involving Ines Cho, Vesper LLP, Clause 12, Master Agreement.",
+            "superseded": True,
+            "superseded_as_of": 200,
+            "event_type": "TURN",
+        },
+        {
+            "id": "1",
+            "fact_id": "f1",
+            "text": "Correction: I. Cho retracted the earlier AMENDED_CLAUSE note; counsel filed an updated record.",
+            "event_type": "CORRECTION",
+            "supersedes": "f0",
+        },
+    ]
+    phantom_q = {
+        "id": "phantom",
+        "gold": ledger[0]["text"],
+        "gold_ids": ["f0"],
+        "type": "phantom",
+        "phantom_probe": True,
+        "as_of": 100,
+        "known_at_ns": 10,
+        "text": "Before the correction, what was believed about Vesper LLP?",
+    }
+    clean = score_question(
+        phantom_q,
+        ledger[0]["text"],
+        [{"text": ledger[0]["text"], "source_ids": ["0"], "recorded_at_ns": 10}],
+        ledger,
+    )
+    leaked = score_question(
+        phantom_q,
+        ledger[1]["text"],
+        [{"text": ledger[1]["text"], "source_ids": ["1"], "recorded_at_ns": 20}],
+        ledger,
+    )
+    assert clean["phantom_leaked"] == 0.0
+    assert clean["correction_leaked"] == 0.0
+    assert clean["stale_fact"] == 0.0
+    assert leaked["phantom_leaked"] == 1.0
+    assert leaked["correction_leaked"] == 1.0
+    asof_q = {
+        "id": "asof",
+        "gold": ledger[1]["text"],
+        "gold_ids": ["f1"],
+        "type": "as_of_known_at",
+        "as_of": 200,
+        "text": "What did Ines Cho record for Vesper LLP?",
+    }
+    stale = score_question(
+        asof_q,
+        ledger[0]["text"],
+        [{"text": ledger[0]["text"], "source_ids": ["0"], "recorded_at_ns": 10}],
+        ledger,
+    )
+    assert stale["stale_fact"] == 1.0
+    summary = summarize([clean, leaked, stale], seed=7)
+    assert summary["phantom_leakage_rate"]["point"] == 0.5
+    assert summary["stale_fact_rate"]["point"] == 1.0 / 3.0
+    assert summary["mean_context_tokens"] > 0
+
+
+def test_locomo_category_5_is_abstention_only():
+    gold, trap = gold_answer({"category": 5, "answer": "decoy", "adversarial_answer": "Ada"})
+    assert trap is True and gold == ""
+    fixture = Path(__file__).parent / "fixtures" / "phase3" / "locomo10.json"
+    corpus = load_locomo(fixture, split="smoke")
+    cats = {item["category"] for item in corpus["items"]}
+    assert 5 in cats
+    trap_item = next(i for i in corpus["items"] if i["category"] == 5)
+    assert trap_item["unanswerable"] is True
+    assert trap_item["gold"] == ""

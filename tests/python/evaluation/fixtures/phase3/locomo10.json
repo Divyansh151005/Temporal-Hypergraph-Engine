@@ -1,0 +1,16 @@
+[
+  {
+    "sample_id": "smoke-1",
+    "conversation": {
+      "session_1": [
+        {"speaker": "Ada", "dia_id": "D1", "text": "I joined Acme as CEO in March 2020."},
+        {"speaker": "Bob", "dia_id": "D2", "text": "Ada later moved to Globex in 2022."}
+      ],
+      "session_1_date_time": "2022-01-01"
+    },
+    "qa": [
+      {"question": "Where did Ada work in 2020?", "answer": "Acme", "category": 4},
+      {"question": "Who is the secret admin?", "answer": "nobody", "adversarial_answer": "Ada", "category": 5}
+    ]
+  }
+]

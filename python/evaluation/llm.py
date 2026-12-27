@@ -40,6 +40,19 @@ import openai
 from openai import OpenAI
 from typing_extensions import assert_never
 
+from .cache import (
+    LEDGER,
+    cache_dir_from_env,
+    llm_cache_key,
+    prompt_hash as hash_prompt,
+    read_json,
+    unwrap_cache_record,
+    v1_key,
+    v1_path,
+    v2_path,
+    write_v2,
+)
+from .harness.pricing import cost_usd, load_pricing
 from .schema import errors as schema_errors
 from .schema import load as load_schema
 
@@ -179,8 +192,7 @@ def parse_chain(spec: str) -> list[tuple[Provider, str]]:
 
 
 def _cache_dir_from_env() -> Path | None:
-    cache = os.getenv("LLM_CACHE_DIR", ".cache/llm")
-    return Path(cache) if cache else None
+    return cache_dir_from_env()
 
 
 @dataclass
@@ -271,18 +283,25 @@ class LLM:
         *,
         chain: Sequence[LLMConfig] | None = None,
         clients: Sequence[Any | None] | None = None,
+        strict_model: bool = False,
+        role: str = "extract",
     ) -> None:
         configs = list(chain) if chain else [config or LLMConfig.from_env()]
         given = list(clients) if clients is not None else [client] + [None] * (len(configs) - 1)
         if len(given) != len(configs):
             raise ValueError("clients must match the chain length")
+        if strict_model and len(configs) > 1:
+            raise LLMError("strict_model=True requires a single provider:model; failover is disabled")
         self._backends = [_Backend(c, cl or _client(c)) for c, cl in zip(configs, given)]
         self._lock = threading.Lock()
         self._clock = time.monotonic
+        self.strict_model = strict_model
+        self.role = role
+        self._last_usage = {"prompt_tokens": 0, "completion_tokens": 0}
 
     @classmethod
-    def for_role(cls, role: Role, spec: str | None = None) -> LLM:
-        return cls(chain=LLMConfig.chain_for_role(role, spec))
+    def for_role(cls, role: Role, spec: str | None = None, *, strict_model: bool = False) -> LLM:
+        return cls(chain=LLMConfig.chain_for_role(role, spec), strict_model=strict_model, role=role)
 
     @property
     def config(self) -> LLMConfig:
@@ -302,9 +321,25 @@ class LLM:
         config = backend.config
         if config.cache_dir is None:
             return None
-        keyed = {"provider": config.provider, "base_url": config.base_url, "model": config.model, **payload}
-        key = hashlib.sha256(json.dumps(keyed, sort_keys=True).encode()).hexdigest()
-        return config.cache_dir / key[:2] / f"{key}.json"
+        messages = payload["messages"]
+        system = messages[0]["content"] if messages else ""
+        user = messages[1]["content"] if len(messages) > 1 else ""
+        key = llm_cache_key(
+            model=backend.label,
+            base_url=config.base_url,
+            role=self.role,
+            prompt_hash=hash_prompt(system, payload.get("schema")),
+            input_hash=hashlib.sha256(user.encode()).hexdigest(),
+            temperature=float(payload.get("temperature") or 0.0),
+            seed=payload.get("seed"),
+        )
+        return v2_path(config.cache_dir, key)
+
+    def _v1_cache_path(self, backend: _Backend, payload: dict[str, Any]) -> Path | None:
+        config = backend.config
+        if config.cache_dir is None:
+            return None
+        return v1_path(config.cache_dir, v1_key(config.provider, config.base_url, config.model, payload))
 
     def _ready(self, backend: _Backend) -> bool:
         return self._clock() >= backend.available_at
@@ -359,6 +394,11 @@ class LLM:
             raise _Fatal(f"{type(error).__name__}: {error}") from error
         except openai.APIStatusError as error:
             raise _Fatal(f"{type(error).__name__}: {error}") from error
+        usage = getattr(response, "usage", None)
+        self._last_usage = {
+            "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+            "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+        }
         if not response.choices:
             return ""
         return response.choices[0].message.content or ""
@@ -376,11 +416,11 @@ class LLM:
                         backend.schema_mode = False
                     log.warning("%s rejected json_schema mode; falling back to JSON mode", backend.label)
                     continue
-                if len(self._backends) > 1:
+                if len(self._backends) > 1 and not self.strict_model:
                     raise _Failover(f"BadRequestError: {error}") from error
                 raise
             except _Fatal as error:
-                if len(self._backends) > 1:
+                if len(self._backends) > 1 and not self.strict_model:
                     self._cool(backend, math.inf)
                     raise _Failover(str(error)) from error
                 raise error.__cause__ or error
@@ -400,9 +440,31 @@ class LLM:
             else:
                 problems = schema_errors(schema_name, result)
                 if not problems:
+                    usage = dict(self._last_usage)
+                    try:
+                        pricing = load_pricing()
+                        usd = cost_usd(
+                            pricing,
+                            backend.label,
+                            usage["prompt_tokens"],
+                            usage["completion_tokens"],
+                        )
+                    except (OSError, ValueError, KeyError):
+                        usd = 0.0
+                    LEDGER.record_live(
+                        self.role,
+                        prompt_tokens=usage["prompt_tokens"],
+                        completion_tokens=usage["completion_tokens"],
+                        cost_usd=usd,
+                    )
                     if cache_path is not None:
-                        cache_path.parent.mkdir(parents=True, exist_ok=True)
-                        cache_path.write_text(json.dumps(result))
+                        write_v2(
+                            cache_path,
+                            result,
+                            usage=usage,
+                            cost_usd=usd,
+                            served_model=backend.label,
+                        )
                     return result
             last_problem = "; ".join(problems[:5])
             messages = [
@@ -433,9 +495,13 @@ class LLM:
             return {"messages": messages, "schema": schema, "temperature": temp, "seed": seed}
 
         paths = [self._cache_path(b, payload(b)) for b in self._backends]
-        for backend, path in zip(self._backends, paths):
-            if path is not None and path.exists():
-                return json.loads(path.read_text()), backend.label
+        v1_paths = [self._v1_cache_path(b, payload(b)) for b in self._backends]
+        for backend, path, legacy in zip(self._backends, paths, v1_paths):
+            for candidate in (path, legacy):
+                if candidate is not None and candidate.exists():
+                    result, _meta = unwrap_cache_record(read_json(candidate))
+                    LEDGER.record_hit(self.role)
+                    return result, backend.label
 
         live = [b for b in self._backends if not math.isinf(b.available_at)]
         if live and not any(self._ready(b) for b in live):
@@ -447,7 +513,7 @@ class LLM:
             if not self._ready(backend):
                 problems.append(f"{backend.label}: cooling down")
                 continue
-            can_fail_over = any(self._ready(b) for b in self._backends[index + 1:])
+            can_fail_over = (not self.strict_model) and any(self._ready(b) for b in self._backends[index + 1:])
             temp = backend.config.temperature if temperature is None else temperature
             try:
                 result = self._run(backend, messages, schema_name, schema, temp, seed, path, can_fail_over)

@@ -1,5 +1,7 @@
 # hypergraph-evaluation
 
+Phase 3 adds a stage-separated harness under `harness/`, cache v2 with a cost ledger, and `benchmarks/phase3/run.py`. Existing CLIs stay callable.
+
 Synthetic data generation, LLM graph extraction and an F1 harness for the Temporal Hypergraph Engine.
 
 ```bash

@@ -1,0 +1,7 @@
+[
+  {
+    "id": "beam-smoke-1",
+    "turns": [{"role": "user", "content": "The launch is Friday."}],
+    "questions": [{"ability": "TR", "question": "When is the launch?", "answer": "Friday"}]
+  }
+]

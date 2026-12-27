@@ -29,6 +29,9 @@ enum Mode {
     Memory,
     WalBuffered,
     WalFsync,
+    MemoryBulk,
+    WalBufferedBulk,
+    WalFsyncBulk,
 }
 
 impl Mode {
@@ -37,7 +40,12 @@ impl Mode {
             "memory" => Self::Memory,
             "wal-buffered" => Self::WalBuffered,
             "wal-fsync" => Self::WalFsync,
-            other => panic!("unknown mode {other:?}; expected memory, wal-buffered or wal-fsync"),
+            "memory-bulk" => Self::MemoryBulk,
+            "wal-buffered-bulk" => Self::WalBufferedBulk,
+            "wal-fsync-bulk" => Self::WalFsyncBulk,
+            other => panic!(
+                "unknown mode {other:?}; expected memory, wal-buffered, wal-fsync, memory-bulk, wal-buffered-bulk or wal-fsync-bulk"
+            ),
         }
     }
 
@@ -46,15 +54,25 @@ impl Mode {
             Self::Memory => "memory",
             Self::WalBuffered => "wal-buffered",
             Self::WalFsync => "wal-fsync",
+            Self::MemoryBulk => "memory-bulk",
+            Self::WalBufferedBulk => "wal-buffered-bulk",
+            Self::WalFsyncBulk => "wal-fsync-bulk",
         }
     }
 
     fn sync_mode(self) -> Option<SyncMode> {
         match self {
-            Self::Memory => None,
-            Self::WalBuffered => Some(SyncMode::OsBuffered),
-            Self::WalFsync => Some(SyncMode::Fsync),
+            Self::Memory | Self::MemoryBulk => None,
+            Self::WalBuffered | Self::WalBufferedBulk => Some(SyncMode::OsBuffered),
+            Self::WalFsync | Self::WalFsyncBulk => Some(SyncMode::Fsync),
         }
+    }
+
+    fn bulk(self) -> bool {
+        matches!(
+            self,
+            Self::MemoryBulk | Self::WalBufferedBulk | Self::WalFsyncBulk
+        )
     }
 }
 
@@ -169,7 +187,7 @@ fn open_engine(
 }
 
 fn ingest(mode: Mode, cfg: &Config, memory_limit: usize) -> ModeResult {
-    let target = if mode == Mode::WalFsync {
+    let target = if matches!(mode, Mode::WalFsync | Mode::WalFsyncBulk) {
         cfg.edges.min(cfg.fsync_edges)
     } else {
         cfg.edges
@@ -180,6 +198,9 @@ fn ingest(mode: Mode, cfg: &Config, memory_limit: usize) -> ModeResult {
         cfg.batch
     );
     let (engine, dir) = open_engine(mode, cfg.batch);
+    if mode.bulk() {
+        engine.begin_bulk().expect("begin_bulk");
+    }
     let heap_start = CountingAlloc::live();
     let rss_start = rss_bytes();
 
@@ -278,6 +299,9 @@ fn ingest(mode: Mode, cfg: &Config, memory_limit: usize) -> ModeResult {
     let wall = started.elapsed();
     drop(rx);
     producer.join().expect("producer thread");
+    if mode.bulk() {
+        engine.commit_bulk().expect("commit_bulk");
+    }
     if peak_rate == 0.0 {
         peak_rate = ingested as f64 / wall.as_secs_f64();
     }

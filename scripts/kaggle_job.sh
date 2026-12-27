@@ -62,22 +62,32 @@ cp "$JOB_DIR/kernel-metadata.json" "$STAGE_DIR/"
 # at SOURCE_REF (e.g. license files renamed between tags) are skipped.
 archive_paths=()
 for path in Cargo.toml Cargo.lock rust-toolchain.toml README.md LICENSE LICENSE-APACHE LICENSE-MIT \
-  crates benchmarks proto python integrations/python-client; do
+  crates benchmarks proto python integrations/python-client tests kaggle_extreme_tests; do
   if [[ -n "$(git -C "$ROOT" ls-tree --name-only "$SOURCE_REF" -- "$path")" ]]; then
     archive_paths+=("$path")
   fi
 done
 git -C "$ROOT" archive --format=tar.gz -o "$STAGE_DIR/source.tar.gz" "$SOURCE_REF" "${archive_paths[@]}"
 
-python3 - "$JOB_DIR" "$STAGE_DIR/source.tar.gz" "$STAGE_DIR/main.py" <<'EOF'
+SOURCE_SHA="$(git -C "$ROOT" rev-parse "$SOURCE_REF")"
+if [[ -z "$SOURCE_SHA" ]]; then
+  echo "git_sha is empty for SOURCE_REF=$SOURCE_REF" >&2
+  exit 1
+fi
+echo "==> SOURCE_SHA=$SOURCE_SHA"
+
+python3 - "$JOB_DIR" "$STAGE_DIR/source.tar.gz" "$STAGE_DIR/main.py" "$SOURCE_SHA" <<'EOF'
 import base64, pathlib, sys
-job_dir, archive, out = (pathlib.Path(p) for p in sys.argv[1:])
+job_dir, archive, out, source_sha = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), sys.argv[4]
+if not source_sha.strip():
+    sys.exit("SOURCE_SHA is empty")
 main_src = job_dir / "main.py"
 embedded = {p.name: p.read_text() for p in sorted(job_dir.glob("*.py")) if p.name != "main.py"}
 text = main_src.read_text()
 replacements = {
     "EMBEDDED_FILES = None\n": f"EMBEDDED_FILES = {embedded!r}\n",
     "SOURCE_ARCHIVE = None\n": f"SOURCE_ARCHIVE = {base64.b64encode(archive.read_bytes()).decode()!r}\n",
+    "SOURCE_SHA = None\n": f"SOURCE_SHA = {source_sha!r}\n",
 }
 for placeholder, value in replacements.items():
     if text.count(placeholder) != 1:

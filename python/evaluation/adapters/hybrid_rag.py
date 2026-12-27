@@ -1,0 +1,154 @@
+"""Hybrid BM25 (SQLite FTS5) + dense retrieval with reciprocal rank fusion."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from pathlib import Path
+
+import numpy as np
+from hypergraph_client import HashingEmbedder
+
+from .base import BackendStats, IngestReceipt, MemoryBackendAdapter, SearchHit, SearchResult, Turn
+
+try:
+    import faiss
+except ImportError:
+    faiss = None
+
+
+def rrf(rank_lists: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
+    scores: dict[str, float] = {}
+    for ranks in rank_lists:
+        for rank, doc_id in enumerate(ranks, start=1):
+            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)
+    return sorted(scores.items(), key=lambda kv: -kv[1])
+
+
+class HybridRagAdapter(MemoryBackendAdapter):
+    name = "hybrid_rag"
+    mode = "controlled"
+
+    def __init__(self, *, embedding_dim: int = 256) -> None:
+        self.embedding_dim = embedding_dim
+        self._embedder = HashingEmbedder(embedding_dim)
+        self._db: sqlite3.Connection | None = None
+        self._docs: dict[str, Turn] = {}
+        self._vectors: list[np.ndarray] = []
+        self._ids: list[str] = []
+        self._index = None
+        self._stats = BackendStats(known_at_supported=False)
+        self._storage_dir: Path | None = None
+        self._session_id: str | None = None
+        self._recorded_at_ns: dict[str, int] = {}
+
+    def set_session_scope(self, session_id: str | None) -> None:
+        self._session_id = session_id
+        self._index = None
+
+    def reset(self, *, run_id: str, storage_dir: Path) -> None:
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        self._storage_dir = storage_dir
+        if self._db is not None:
+            self._db.close()
+        db_path = storage_dir / "fts.db"
+        if db_path.exists():
+            db_path.unlink()
+        self._db = sqlite3.connect(db_path)
+        self._db.execute("CREATE VIRTUAL TABLE docs USING fts5(id, text)")
+        self._docs = {}
+        self._vectors = []
+        self._ids = []
+        self._index = None
+        self._session_id = None
+        self._recorded_at_ns: dict[str, int] = {}
+        self._stats = BackendStats(known_at_supported=False)
+
+    def ingest_turn(self, turn: Turn) -> IngestReceipt:
+        assert self._db is not None
+        start = time.perf_counter_ns()
+        recorded_at_ns = time.time_ns()
+        self._db.execute("INSERT INTO docs(id, text) VALUES (?, ?)", (turn.turn_id, turn.text))
+        self._db.commit()
+        vec = np.asarray(self._embedder.embed(turn.text), dtype=np.float32)
+        self._docs[turn.turn_id] = turn
+        self._ids.append(turn.turn_id)
+        self._vectors.append(vec)
+        self._recorded_at_ns[turn.turn_id] = recorded_at_ns
+        self._index = None
+        ns = time.perf_counter_ns() - start
+        tokens = max(1, len(turn.text.split()))
+        self._stats.ingest_tokens += tokens
+        return IngestReceipt(1, tokens, 0, 0.0, ns, {"recorded_at_ns": recorded_at_ns})
+
+    def search(
+        self,
+        query: str,
+        *,
+        as_of: int | None = None,
+        known_at: int | None = None,
+        top_k: int = 10,
+        session_id: str | None = None,
+    ) -> SearchResult:
+        assert self._db is not None
+        scope = session_id if session_id is not None else self._session_id
+        start = time.perf_counter_ns()
+        allowed = None
+        if scope is not None:
+            allowed = {doc_id for doc_id, turn in self._docs.items() if turn.session_id == scope}
+        bm25_ids: list[str] = []
+        try:
+            rows = self._db.execute(
+                "SELECT id FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
+                (query, max(top_k * 4, 10)),
+            ).fetchall()
+            bm25_ids = [r[0] for r in rows if allowed is None or r[0] in allowed]
+        except sqlite3.OperationalError:
+            bm25_ids = []
+        dense_ids: list[str] = []
+        scoped_ids = [doc_id for doc_id in self._ids if allowed is None or doc_id in allowed]
+        scoped_vectors = [self._vectors[i] for i, doc_id in enumerate(self._ids) if allowed is None or doc_id in allowed]
+        if scoped_vectors:
+            matrix = np.stack(scoped_vectors)
+            q = np.asarray(self._embedder.embed(query), dtype=np.float32)
+            if faiss is not None:
+                index = faiss.IndexFlatIP(matrix.shape[1])
+                norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+                index.add(matrix / np.maximum(norms, 1e-12))
+                qn = q / max(float(np.linalg.norm(q)), 1e-12)
+                _, idx = index.search(qn[None, :], min(len(scoped_ids), max(top_k * 4, 10)))
+                dense_ids = [scoped_ids[int(i)] for i in idx[0] if i >= 0]
+            else:
+                scores = matrix @ q
+                order = np.argsort(-scores)[: max(top_k * 4, 10)]
+                dense_ids = [scoped_ids[int(i)] for i in order]
+        fused = rrf([bm25_ids, dense_ids])[:top_k]
+        hits = []
+        for doc_id, score in fused:
+            turn = self._docs[doc_id]
+            if as_of is not None and turn.timestamp > as_of:
+                continue
+            hits.append(
+                SearchHit(
+                    turn.text,
+                    float(score),
+                    [doc_id],
+                    valid_from=turn.timestamp,
+                    recorded_at_ns=self._recorded_at_ns.get(doc_id),
+                )
+            )
+        ns = time.perf_counter_ns() - start
+        self._stats.search_latencies_ns.append(ns)
+        self._stats.e2e_latencies_ns.append(ns)
+        return SearchResult(hits, ns, ns, sum(max(1, len(h.text.split())) for h in hits))
+
+    def get_stats(self) -> BackendStats:
+        if self._storage_dir is not None:
+            db = self._storage_dir / "fts.db"
+            self._stats.storage_bytes = db.stat().st_size if db.exists() else 0
+        return self._stats
+
+    def close(self) -> None:
+        if self._db is not None:
+            self._db.close()
+            self._db = None

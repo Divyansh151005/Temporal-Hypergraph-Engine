@@ -24,10 +24,20 @@ test = ["pytest>=7"]
 bench = ["networkx>=3.2", "faiss-cpu>=1.8", "sentence-transformers>=3.0,<3.5", "tiktoken>=0.7", "qdrant-client>=1.10"]
 
 [tool.setuptools]
-packages = ["hypergraph_evaluation", "hypergraph_evaluation.schema"]
+packages = [
+    "hypergraph_evaluation",
+    "hypergraph_evaluation.schema",
+    "hypergraph_evaluation.harness",
+    "hypergraph_evaluation.adapters",
+    "hypergraph_evaluation.extract",
+    "hypergraph_evaluation.datasets",
+    "hypergraph_evaluation.tracks",
+    "hypergraph_evaluation.track5",
+]
 
 [tool.setuptools.package-dir]
 hypergraph_evaluation = "."
 
 [tool.setuptools.package-data]
 "hypergraph_evaluation.schema" = ["*.json"]
+"hypergraph_evaluation.harness" = ["*.json"]

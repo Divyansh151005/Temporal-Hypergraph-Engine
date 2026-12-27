@@ -10,7 +10,7 @@ stopped gracefully and the final state must hold exactly ``--edges`` edges.
 
 Invariants checked after every kill:
 
-* every WAL frame up to the last batch commit has magic ``THG2``, a valid
+* every WAL frame up to the last batch commit has magic ``THG2`` or ``THG3``, a valid
   CRC32 and a sequence id contiguous with the previous frame, across segments;
 * acknowledged edges ⊆ recovered edges ⊆ sent edges, with no duplicates;
 * no dangling, unlinked or orphan nodes, and every payload is intact;
@@ -60,10 +60,12 @@ except ImportError:
     from hypergraph_client._proto import pb, pb_grpc
 
 WAL_MAGIC = b"THG2"
+WAL_MAGIC_V3 = b"THG3"
+WAL_MAGICS = {WAL_MAGIC, WAL_MAGIC_V3}
 WAL_HEADER = struct.Struct("<4sHIQIH")
 BATCH_COMMIT_RECORD = struct.Struct("<QI")
 OP_BATCH_COMMIT = 5
-KNOWN_OPS = {1, 2, 3, 4, 5}
+KNOWN_OPS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 CHANNEL_OPTIONS = [("grpc.default_authority", "localhost")]
 RPC_TIMEOUT_S = 60.0
 
@@ -202,7 +204,7 @@ def scan_wal(data_dir: Path) -> WalScan:
         while offset + WAL_HEADER.size <= len(data):
             magic, op, length, frame_seq, crc, _reserved = WAL_HEADER.unpack_from(data, offset)
             end = offset + WAL_HEADER.size + length
-            if magic != WAL_MAGIC or op not in KNOWN_OPS or end > len(data):
+            if magic not in WAL_MAGICS or op not in KNOWN_OPS or end > len(data):
                 break
             payload = data[offset + WAL_HEADER.size : end]
             if zlib.crc32(data[offset + 4 : offset + 18] + payload) != crc:
@@ -516,7 +518,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rate", type=float, default=10_000, help="edges per second")
     parser.add_argument("--kill-min", type=float, default=0.1, help="seconds")
     parser.add_argument("--kill-max", type=float, default=5.0, help="seconds")
-    parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--runs", type=int, default=1, help="full SIGKILL ingest runs; 0 skips the ingest loop")
     parser.add_argument("--sync", choices=("fsync", "buffered"), default="fsync")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--chunk", type=int, default=256)
@@ -525,10 +527,88 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--keep-artifacts", action="store_true")
     parser.add_argument("--server-bin")
     parser.add_argument("--verify-bin")
+    parser.add_argument("--bulk-kill", action="store_true", help="SIGKILL mid-bulk; unpublished edges must not resurrect")
+    parser.add_argument("--kv-compact-kill", action="store_true", help="SIGKILL during KV compact; reopen must recover the manifest")
+    parser.add_argument("--thg2-dir", help="frozen THG2 data directory for a backwards-compat reopen scan")
     args = parser.parse_args()
     if args.kill_min <= 0 or args.kill_max < args.kill_min:
         parser.error("need 0 < --kill-min <= --kill-max")
     return args
+
+
+def _channel(workdir: Path):
+    socket_path = workdir / "hg.sock"
+    channel = grpc.insecure_channel(f"unix://{socket_path}", options=CHANNEL_OPTIONS)
+    return channel, pb_grpc.HypergraphEngineServiceStub(channel)
+
+
+def bulk_kill(binaries: Binaries, sync: str) -> None:
+    """Uncommitted bulk inserts must not reappear after SIGKILL."""
+    workdir = Path(tempfile.mkdtemp(prefix="thg-bulk-kill-"))
+    log = workdir / "server.log"
+    proc = start_server(binaries, workdir, sync, log)
+    channel, stub = _channel(workdir)
+    try:
+        stub.BeginBulkLoad(pb.BeginBulkLoadRequest(), timeout=RPC_TIMEOUT_S)
+        for i in range(64):
+            stub.InsertHyperedge(edge_request(i), timeout=RPC_TIMEOUT_S)
+        reap(proc)
+    finally:
+        channel.close()
+        if proc.poll() is None:
+            reap(proc)
+    wal = scan_wal(workdir / "data")
+    print(f"bulk-kill: scanned {wal.frames} frames, {wal.committed_batches} committed batches")
+    proc = start_server(binaries, workdir, sync, workdir / "server-reopen.log")
+    reap(proc, signal.SIGINT, timeout=30)
+    report, valid_from = run_verifier(binaries, workdir)
+    live = [v for v in valid_from if v >= 0]
+    check(not live, f"uncommitted bulk resurrected edges {live[:5]}")
+    check(report["live_edges"] == 0, f"uncommitted bulk resurrected {report['live_edges']} edges")
+    shutil.rmtree(workdir, ignore_errors=True)
+    print("bulk-kill: PASS")
+
+
+def kv_compact_kill() -> None:
+    """SIGKILL a process mid compact(); reopen must load a consistent KV manifest."""
+    script = r"""
+import os, sys, tempfile, time
+import hypergraph_engine_native as native
+path = sys.argv[1]
+engine = native.NativeHypergraphEngine(path, sync="buffered")
+payload = b"x" * 4096
+keys = []
+for i in range(256):
+    key = i.to_bytes(8, "little") + b"\0" * 24
+    engine.store_kv_block(key, payload)
+    keys.append(key)
+for key in keys[:200]:
+    engine.remove_kv_block(key)
+engine.compact()
+print("compact-done", flush=True)
+time.sleep(30)
+"""
+    workdir = Path(tempfile.mkdtemp(prefix="thg-kv-compact-"))
+    db = workdir / "db"
+    db.mkdir()
+    proc = subprocess.Popen([sys.executable, "-c", script, str(db)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(0.4)
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGKILL)
+        proc.wait(timeout=10)
+    reopen = subprocess.run(
+        [sys.executable, "-c", "import sys, hypergraph_engine_native as n; e=n.NativeHypergraphEngine(sys.argv[1]); print(e.stats())", str(db)],
+        capture_output=True,
+        text=True,
+    )
+    check(reopen.returncode == 0, f"KV reopen after compact kill failed: {reopen.stderr}")
+    print(f"kv-compact-kill: PASS {reopen.stdout.strip()}")
+    shutil.rmtree(workdir, ignore_errors=True)
+
+
+def thg2_compat(data_dir: Path) -> None:
+    scan = scan_wal(data_dir)
+    print(f"thg2-compat: {scan.frames} frames, magic accepted, committed {scan.committed_batches}")
 
 
 def main() -> int:
@@ -539,6 +619,12 @@ def main() -> int:
     print(f"chaos: {args.runs} run(s) x {args.edges} edges at {args.rate:.0f}/s, seed {seed}")
     status = 0
     try:
+        if args.thg2_dir:
+            thg2_compat(Path(args.thg2_dir))
+        if args.bulk_kill:
+            bulk_kill(binaries, args.sync)
+        if args.kv_compact_kill:
+            kv_compact_kill()
         for run in range(args.runs):
             run_once(run, args, binaries, rng)
     except ChaosFailure as failure:

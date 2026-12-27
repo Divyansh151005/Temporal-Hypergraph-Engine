@@ -21,6 +21,8 @@ dist/
 
 # Evaluation and benchmark outputs
 /results/
+results/phase3/**/*.latency_ns.json
+results/phase3/**/checkpoints/
 /logs/
 /build/
 /kaggle_output/

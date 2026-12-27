@@ -45,6 +45,8 @@ jobs:
           source .venv/bin/activate
           pytest -q \
             tests/python/evaluation tests/python/benchmarks \
+            tests/python/evaluation/test_phase3_metrics.py \
+            tests/python/evaluation/test_phase3_cache.py \
             tests/python/test_native_bindings.py tests/python/test_grpc_roundtrip.py \
             integrations/python-client integrations/langchain integrations/llamaindex
 

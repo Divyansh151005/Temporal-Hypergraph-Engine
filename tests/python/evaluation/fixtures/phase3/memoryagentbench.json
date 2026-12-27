@@ -1,0 +1,10 @@
+[
+  {
+    "id": "mab-1",
+    "task": "EventQA",
+    "competency": "AR",
+    "question": "What happened at the summit?",
+    "answer": "treaty signed",
+    "context": ["A treaty signed at the summit."]
+  }
+]

@@ -1,5 +1,5 @@
-"""Kaggle entrypoint: builds the Temporal Hypergraph Engine v2.0.0 and runs the
-10M-edge ingest, the 100k-entity competitor bench and the vLLM soak test."""
+"""Kaggle Track 0 entrypoint: configurable SOURCE_REF, dual v2.0.1 vs current SHA,
+10M batched vs bulk ingest, competitor/concurrency, compaction soak, SIGKILL."""
 
 import base64
 import glob
@@ -11,9 +11,13 @@ import subprocess
 import sys
 import tarfile
 import time
+from pathlib import Path
 
 REPO_URL = "https://github.com/Divyansh151005/Temporal-Hypergraph-Engine.git"
-REPO_TAG = "v2.0.0"
+REPO_TAG = os.environ.get("SOURCE_REF") or os.environ.get("REPO_TAG") or "v2.0.1"
+MODE = os.environ.get("PHASE3_MODE", "full")
+COMPARE_REF = os.environ.get("COMPARE_REF", "")
+DRY_RUN = os.environ.get("PHASE3_CAPABILITY_DRY_RUN", "") in {"1", "true", "TRUE"}
 # Outside /kaggle/working so the source and Rust target/ are not saved as kernel output.
 REPO_DIR = "/tmp/Temporal-Hypergraph-Engine"
 OUT = "/kaggle/working" if os.path.isdir("/kaggle/working") else os.path.abspath("kaggle_working")
@@ -22,11 +26,28 @@ OUT = "/kaggle/working" if os.path.isdir("/kaggle/working") else os.path.abspath
 # job's other *.py files and a base64 tar.gz of the repo (the GitHub repo is private).
 EMBEDDED_FILES = None
 SOURCE_ARCHIVE = None
+SOURCE_SHA = None
+
+EDGES = {"smoke": 200_000, "dev": 1_000_000, "full": 10_000_000}[MODE]
+COMP_ENTITIES = {"smoke": 2_000, "dev": 20_000, "full": 100_000}[MODE]
+SOAK_ITERS = {"smoke": 20, "dev": 100, "full": 500}[MODE]
 
 
 def run(cmd, cwd=None, shell=False):
     print(f"\n===== {cmd if shell else ' '.join(cmd)}", flush=True)
     subprocess.run(cmd, cwd=cwd, shell=shell, check=True)
+
+
+def git_sha(cwd):
+    sha = (SOURCE_SHA or os.environ.get("SOURCE_SHA") or "").strip()
+    if not sha:
+        try:
+            sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            sha = ""
+    if not sha:
+        raise RuntimeError("git_sha is empty; refusing to write Track 0 results")
+    return sha
 
 
 def bootstrap():
@@ -47,7 +68,7 @@ def bootstrap():
         run(["git", "clone", "--depth", "1", "--branch", REPO_TAG, REPO_URL, REPO_DIR])
 
     here = os.path.dirname(os.path.abspath(__file__))
-    for name in ("soak_test.py",):
+    for name in ("soak_test.py", "capability.py"):
         path = os.path.join(REPO_DIR, name)
         if EMBEDDED_FILES is not None:
             with open(path, "w") as f:
@@ -68,6 +89,8 @@ def bootstrap():
     run(pip + ["--no-deps", "-e", os.path.join(REPO_DIR, "python")])
     run(pip + ["-e", os.path.join(REPO_DIR, "python", "evaluation")])
     run(pip + ["-e", os.path.join(REPO_DIR, "integrations", "python-client")])
+    run(["cargo", "build", "--release", "-p", "grpc-server"], cwd=REPO_DIR)
+    run(["cargo", "build", "--release", "-p", "engine-core", "--example", "chaos_verify"], cwd=REPO_DIR)
 
 
 def execute(name, cmd, env=None, log_path=None):
@@ -90,29 +113,108 @@ def execute(name, cmd, env=None, log_path=None):
             log.close()
     code = proc.wait()
     result = {"name": name, "command": cmd, "exit_code": code, "passed": code == 0,
-              "duration_secs": round(time.time() - start, 1)}
+              "duration_secs": round(time.time() - start, 1), "git_sha": git_sha(REPO_DIR)}
     print(f"########## {name}: {'PASSED' if code == 0 else f'FAILED (exit {code})'} "
           f"in {result['duration_secs']}s", flush=True)
+    resume = {"last_stage": name, "passed": result["passed"], "git_sha": git_sha(REPO_DIR)}
+    with open(f"{OUT}/resume.json", "w") as f:
+        json.dump(resume, f, indent=2)
+    return result
+
+
+def _not_supported(name, reason, sha):
+    result = {
+        "name": name,
+        "command": [],
+        "exit_code": 0,
+        "passed": True,
+        "duration_secs": 0.0,
+        "status": "not_supported_on_ref",
+        "reason": reason,
+        "git_sha": sha,
+    }
+    print(f"########## {name}: NOT_SUPPORTED_ON_REF ({reason})", flush=True)
     return result
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    bootstrap()
+    if DRY_RUN:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from capability import dry_run
 
-    results = [
-        execute("Execution 1: 10M edge in-memory ingest", [
-            "cargo", "bench", "-p", "thg-benchmarks", "--bench", "scale_stress", "--",
-            "--edges", "10000000", "--modes", "memory", "--out", f"{OUT}/scale_10m.json",
-        ]),
-        execute("Execution 2: 100k entity competitor bench", [
-            sys.executable, "-m", "hypergraph_evaluation.competitor_bench",
-            "--entities", "100000", "--facts", "500000", "--queries", "1000", "--hops", "3",
-            "--embedder", "hashing", "--out", f"{OUT}/competitor_100k.json", "--cache-dir", "/tmp/thg-cache",
-        ]),
-        execute("Execution 3: vLLM soak test", [sys.executable, "soak_test.py"],
-                env={"VLLM_ENABLE_V1_MULTIPROCESSING": "0"}, log_path=f"{OUT}/soak_test_logs.txt"),
+        payload = dry_run(Path(__file__).resolve().parents[1], REPO_TAG)
+        payload["git_sha"] = payload["capability"]["git_sha"]
+        with open(f"{OUT}/capability_dry_run.json", "w") as f:
+            json.dump(payload, f, indent=2)
+        print(json.dumps(payload, indent=2))
+        print("CAPABILITY DRY RUN PASSED")
+        return
+
+    bootstrap()
+    sha = git_sha(REPO_DIR)
+    sys.path.insert(0, REPO_DIR)
+    from capability import planned_commands, probe_built_tree
+
+    caps = probe_built_tree(__import__("pathlib").Path(REPO_DIR))
+    plan = planned_commands(caps, edges=EDGES, mode=MODE)
+    with open(f"{OUT}/fingerprint.json", "w") as f:
+        json.dump({
+            "git_sha": sha,
+            "source_ref": REPO_TAG,
+            "source_sha": sha,
+            "mode": MODE,
+            "compare_ref": COMPARE_REF,
+            "capability": caps,
+        }, f, indent=2)
+
+    scale_cmd = [
+        "cargo", "bench", "-p", "thg-benchmarks", "--bench", "scale_stress", "--",
+        "--edges", str(EDGES), "--modes", plan["scale_modes"],
+        "--out", f"{OUT}/scale_10m.json",
     ]
+    results = [
+        execute("Execution 1: batched vs bulk ingest", scale_cmd),
+        execute("Execution 2: competitor bench", [
+            sys.executable, "-m", "hypergraph_evaluation.competitor_bench",
+            "--entities", str(COMP_ENTITIES), "--facts", str(COMP_ENTITIES * 5), "--queries", "1000" if MODE == "full" else "100",
+            "--hops", "3", "--embedder", "hashing", "--out", f"{OUT}/competitor_100k.json", "--cache-dir", "/tmp/thg-cache",
+        ]),
+        execute("Execution 3: concurrency 1-64 readers", [
+            "cargo", "bench", "-p", "thg-benchmarks", "--bench", "concurrency_scaling", "--",
+            "--readers", "1,8,16,32,64" if MODE == "full" else "1,8",
+            "--preload", str(min(EDGES, 500_000 if MODE == "full" else 50_000)),
+            "--duration-secs", "10" if MODE == "full" else "2",
+            "--writer-rate", "0",
+            "--out", f"{OUT}/concurrency.json",
+        ]),
+    ]
+    if plan["scale_bulk_status"] != "ok":
+        results[0]["status"] = "ok_without_bulk"
+        results[0]["bulk"] = "not_supported_on_ref"
+        scale_path = f"{OUT}/scale_10m.json"
+        if os.path.exists(scale_path):
+            with open(scale_path) as f:
+                scale = json.load(f)
+            scale["bulk"] = "not_supported_on_ref"
+            scale["git_sha"] = sha
+            with open(scale_path, "w") as f:
+                json.dump(scale, f, indent=2)
+    soak_env = {
+        "VLLM_ENABLE_V1_MULTIPROCESSING": "0",
+        "COMPACT_MODE": "auto" if caps.get("compact") else "off",
+        "SOAK_ITERATIONS": str(SOAK_ITERS),
+        "SOURCE_SHA": sha,
+    }
+    soak = execute("Execution 4: vLLM soak with compaction", [sys.executable, "soak_test.py"],
+                   env=soak_env, log_path=f"{OUT}/soak_test_logs.txt")
+    if not caps.get("compact"):
+        soak["compaction"] = "not_supported_on_ref"
+    results.append(soak)
+    chaos = execute("Execution 5: SIGKILL THG3 + bulk + compact", plan["chaos_cmd"])
+    if plan["chaos_phase2_status"] != "ok":
+        chaos["phase2_flags"] = "not_supported_on_ref"
+    results.append(chaos)
 
     with open(f"{OUT}/run_summary.json", "w") as f:
         json.dump(results, f, indent=2)

@@ -11,8 +11,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${OUT_DIR:-results/extreme_scale}"
 
 status=0
+SOURCE_REF="${SOURCE_REF:-v2.0.1}"
+if [[ "${DRY_RUN:-0}" == "1" ]]; then
+  python3 "$ROOT/kaggle_extreme_tests/capability.py" --source-ref "$SOURCE_REF" --repo "$ROOT"
+  PHASE3_CAPABILITY_DRY_RUN=1 SOURCE_REF="$SOURCE_REF" python3 "$ROOT/kaggle_extreme_tests/main.py"
+  exit $?
+fi
 JOB_DIR="${JOB_DIR:-kaggle_extreme_tests}" \
-SOURCE_REF="${SOURCE_REF:-v2.0.0}" \
+SOURCE_REF="$SOURCE_REF" \
 OUT_DIR="$OUT_DIR" \
 POLL_SECONDS="${POLL_SECONDS:-60}" \
 MAX_WAIT_SECONDS="${MAX_WAIT_SECONDS:-$((4 * 3600))}" \
