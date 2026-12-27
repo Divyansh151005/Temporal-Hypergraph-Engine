@@ -24,11 +24,10 @@ def test_v201_capability_dry_run_parses_without_phase2_apis():
 
 
 def test_current_sha_capability_sees_phase2_apis():
-    caps = probe_source_ref(ROOT, "01ee739")
-    assert caps["git_sha"].startswith("01ee739")
-    # Engine Phase 2 APIs landed before 01ee739; Track 0 job scripts in the
-    # working tree are still uncommitted, so archived 01ee739 may lack bulk bench modes.
+    caps = probe_source_ref(ROOT, "HEAD")
+    assert caps["git_sha"]
+    assert caps["memory_bulk"] is True
     assert caps["compact"] is True
     assert caps["begin_bulk"] is True
-    working = (ROOT / "benchmarks" / "scale_stress.rs").read_text()
-    assert "memory-bulk" in working
+    assert caps["bulk_kill"] is True
+    assert caps["kv_compact_kill"] is True
