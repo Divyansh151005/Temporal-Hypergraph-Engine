@@ -65,9 +65,19 @@ mod tests {
             Cow::Borrowed(_)
         ));
 
-        let mut shifted = vec![0u8];
-        shifted.extend_from_slice(bytes);
-        let decoded = decode_embedding_raw(&shifted[1..]).unwrap();
+        // Vec<u8> only guarantees alignment 1, so a one-byte shift is not
+        // always unaligned for f32. Pick an offset that is definitely not
+        // 4-byte aligned, including under Miri's allocator.
+        let align = std::mem::align_of::<f32>();
+        let mut storage = vec![0u8; bytes.len() + align];
+        let base = storage.as_ptr() as usize;
+        let offset = (0..align)
+            .find(|i| (base + i) % align != 0)
+            .expect("one of align consecutive addresses is unaligned");
+        storage[offset..offset + bytes.len()].copy_from_slice(bytes);
+        let unaligned = &storage[offset..offset + bytes.len()];
+        assert_ne!(unaligned.as_ptr() as usize % align, 0);
+        let decoded = decode_embedding_raw(unaligned).unwrap();
         assert!(matches!(decoded, Cow::Owned(_)));
         assert_eq!(&*decoded, &floats);
     }
