@@ -30,7 +30,7 @@ Changes to the WAL or the concurrency code in `engine-core` are also checked in 
 
 ## Contributor License Agreement (CLA)
 
-All external contributors must agree to a CLA. You retain the copyright to your contribution, but you grant the project a perpetual, irrevocable license to use, modify, distribute, and sublicense the contribution. This grant exists strictly so the project can maintain its dual-licensing model (SSPL-1.0 alongside commercial licenses) and stay commercially viable in the future.
+All external contributors must agree to a CLA. You retain the copyright to your contribution, but you grant the project a perpetual, irrevocable license to use, modify, distribute, and sublicense the contribution. This grant exists strictly so the project can maintain its dual-licensing model (BUSL-1.1 for releases after 2.0.1, historical SSPL-1.0 for 2.0.0–2.0.1, alongside commercial licenses) and stay commercially viable in the future.
 
 The project uses [cla-assistant](https://cla-assistant.io/). When you open your first pull request, it automatically comments with a link to the CLA; sign it once with your GitHub account and the check passes for that and all future pull requests. Pull requests from external contributors cannot be merged until the CLA has been signed.
 
@@ -39,8 +39,8 @@ The project uses [cla-assistant](https://cla-assistant.io/). When you open your 
 The repository uses more than one outbound license. See [LICENSE-SCOPE.md](LICENSE-SCOPE.md).
 
 - Contributions that change only `proto/`, `integrations/python-client/`, `integrations/langchain/`, `integrations/llamaindex/`, or `integrations/vercel-ai-sdk/` are outbound under Apache-2.0, matching those directories.
-- Contributions that change the engine crates, PyO3 bindings, KV offloader, evaluation package, or other paths covered by the root [LICENSE](LICENSE) remain under SSPL-1.0.
+- Contributions that change the engine crates, PyO3 bindings, KV offloader, evaluation package, or other paths covered by the root [LICENSE](LICENSE) remain under BUSL-1.1.
 
-The Contributor License Agreement above still applies. Its existing grant is unchanged: you retain copyright, and you grant the project a perpetual, irrevocable license to use, modify, distribute, and sublicense the contribution so the project can maintain dual licensing of the SSPL core (SSPL-1.0 alongside commercial licenses). This file does not restate or replace the CLA text hosted by cla-assistant. A lawyer should review how that grant interacts with Apache-2.0 outbound licensing for the client directories.
+The Contributor License Agreement above still applies. Its existing grant is unchanged: you retain copyright, and you grant the project a perpetual, irrevocable license to use, modify, distribute, and sublicense the contribution so the project can maintain dual licensing of the SSPL core (SSPL-1.0 alongside commercial licenses). This file does not restate or replace the CLA text hosted by cla-assistant. A lawyer should review how that grant interacts with Apache-2.0 outbound licensing for the client directories, and how the off-repo CLA Gist text interacts with the core engine's current BUSL-1.1 outbound license.
 
 See the Licensing section of the [README](README.md#licensing-and-commercial-use) for what the current licenses mean in practice.

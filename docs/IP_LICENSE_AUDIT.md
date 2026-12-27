@@ -90,3 +90,14 @@ The 2026-11-10 findings above describe the tree and registries at that audit. Th
 - The root `LICENSE`, Cargo workspace, `crates/*`, `python/hypergraph_offloader`, `python/evaluation`, the Dockerfile OCI label, and the GHCR publish label remain SSPL-1.0.
 - Already published PyPI, npm, GHCR, and GitHub release artifacts are unchanged by this working-tree edit. Relicensed client metadata reaches the registries only on a later version upload.
 - Open action 2 no longer applies to the four Apache-2.0 client packages: those manifests no longer carry a Proprietary classifier. `hypergraph-engine-native` and `hypergraph-offloader` still do.
+
+## BUSL-1.1 addendum (2026-12-27)
+
+The 2026-11-10 findings and the Phase 1 addendum above describe the tree and registries at those dates. They are historical. As of this BUSL-1.1 working tree:
+
+- The root `LICENSE` is Business Source License 1.1 with Licensor `Divyansh Barodiya`, Licensed Work `Temporal Hypergraph Engine`, the Additional Use Grant for non-production and internal single-node use, a Change Date of four years from publication of each version, and Change License Apache-2.0. The BSL 1.1 Terms and Covenants are the SPDX/MariaDB text. The Notice paragraph is the MariaDB BSL 1.1 notice.
+- Cargo workspace `license`, `crates/pyo3-bindings/pyproject.toml`, `python/pyproject.toml`, `python/evaluation/pyproject.toml`, the Dockerfile OCI label, and the GHCR publish label are `BUSL-1.1`. Core Python packages use PEP 639 SPDX plus `license-files = ["LICENSE"]`. Setuptools 77+ rejects `License :: Other/Proprietary License` when an SPDX license expression is present, so that classifier was removed from `hypergraph-engine-native` and `hypergraph-offloader`.
+- `proto/` and the four client/integration packages remain Apache-2.0. Their README sentences that previously named the root license as SSPL-1.0 now name BUSL-1.1.
+- BUSL-1.1 applies to releases after `2.0.1`. Published `2.0.0`–`2.0.1` artifacts remain SSPL-1.0 as published. Versions `1.0.1` and earlier remain `MIT OR Apache-2.0`. Already published PyPI, npm, GHCR, and GitHub release artifacts are unchanged by this working-tree edit. Relicensed core metadata reaches the registries only on a later version upload.
+- Lawyer note: BSL covenant 1 requires a Change License that is GPL-2.0-or-later or GPL-compatible, where compatible means the Change License software can be included in a program with GPL-2.0-or-later software. Apache-2.0 is GPLv3-compatible, not GPLv2-compatible. The requested Change License stays Apache-2.0 pending counsel review.
+- The CLA grant text is unchanged. A lawyer should review how the off-repo CLA Gist interacts with BUSL-1.1 outbound licensing of the core.

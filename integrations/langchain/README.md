@@ -76,5 +76,5 @@ pytest integrations/langchain
 
 This package (`langchain-hypergraph`) is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
-The Temporal Hypergraph Engine server (`grpc-server` / Docker image) and the native engine binary (`hypergraph-engine-native`) remain under the repository root license, [SSPL-1.0](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/LICENSE).
+The Temporal Hypergraph Engine server (`grpc-server` / Docker image) and the native engine binary (`hypergraph-engine-native`) remain under the repository root license, [BUSL-1.1](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/LICENSE).
 

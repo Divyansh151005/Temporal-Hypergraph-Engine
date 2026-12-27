@@ -8,7 +8,7 @@
 
 **A lock-free, SIMD-accelerated temporal memory engine for AI agents, written in Rust.**
 
-[![License: SSPL-1.0 / Apache-2.0](https://img.shields.io/badge/license-SSPL--1.0%20%2F%20Apache--2.0-blue.svg)](#-licensing-and-commercial-use)
+[![License: BUSL-1.1 / Apache-2.0](https://img.shields.io/badge/license-BUSL--1.1%20%2F%20Apache--2.0-blue.svg)](#-licensing-and-commercial-use)
 [![PyPI](https://img.shields.io/pypi/v/hypergraph-client?label=pypi%20hypergraph-client&color=3775A9&logo=pypi&logoColor=white)](https://pypi.org/project/hypergraph-client/)
 [![PyPI native](https://img.shields.io/pypi/v/hypergraph-engine-native?label=pypi%20engine-native&color=3775A9&logo=pypi&logoColor=white)](https://pypi.org/project/hypergraph-engine-native/)
 [![npm](https://img.shields.io/npm/v/@temporal-hypergraph/sdk?color=CB3837&logo=npm)](https://www.npmjs.com/package/@temporal-hypergraph/sdk)
@@ -502,11 +502,13 @@ This repository is not under a single license. Directory mapping: [LICENSE-SCOPE
 | Case | Terms |
 |---|---|
 | **Client SDKs, framework adapters, and `proto/`** (`Apache-2.0`) | Free to use, embed, modify, and redistribute in open-source or commercial software. Applies to `hypergraph-client`, `langchain-hypergraph`, `llama-index-hypergraph`, `@temporal-hypergraph/sdk`, and [`proto/`](proto/). |
-| **Server (`grpc-server` / Docker) for internal use** (`SSPL-1.0`) | Free for personal, academic, and internal operational use. [Section 13](LICENSE) applies to offering the software to third parties as a managed or hosted service. SaaS products that expose direct database-as-a-service functionality, or that distribute modified versions, should review the full [`LICENSE`](LICENSE) text or request a commercial license. |
-| **Distributing / embedding `hypergraph-engine-native` (PyO3)** (`SSPL-1.0`) | The native package links the engine core directly under a copyleft license. Bundling and redistributing it inside proprietary desktop, on-prem, or appliance products triggers SSPL obligations unless licensed commercially. |
-| **Legacy `v1.0.1` and earlier** (`MIT OR Apache-2.0`) | All pre-2.0.0 versions are deprecated and unsupported. Versions 1.0.1 and earlier were published under `MIT OR Apache-2.0`, and copies obtained under those terms remain available under them; 2.0.0 is the first release under the SSPL. |
+| **Core engine for non-production and internal single-node use** (`BUSL-1.1`) | Free for non-production purposes and for internal single-node deployments of the server (`grpc-server` / Docker), native engine, and KV offloader. The Additional Use Grant in [`LICENSE`](LICENSE) covers this case. |
+| **Hosting, embedding, bundling, white-label, or multi-node production** (`BUSL-1.1`) | A commercial license is required to offer the Licensed Work (or a derivative) to third parties as a hosted, managed, or cloud service; to embed, bundle, distribute, or white-label it inside software or appliances sold or provided to third parties, including `hypergraph-engine-native` (PyO3); or to operate multi-node or clustered production deployments. |
+| **Change Date conversion** (`Apache-2.0`) | Each BUSL-1.1 version converts to Apache-2.0 four years after that version is published, or on the Change Date named in [`LICENSE`](LICENSE), whichever comes first. |
+| **Published `v2.0.0`–`v2.0.1`** (`SSPL-1.0`) | Those versions remain under SSPL-1.0 as published. Copies obtained under those terms remain available under them. |
+| **Legacy `v1.0.1` and earlier** (`MIT OR Apache-2.0`) | All pre-2.0.0 versions are deprecated and unsupported. Versions 1.0.1 and earlier were published under `MIT OR Apache-2.0`, and copies obtained under those terms remain available under them. |
 
-The SSPL is not an OSI-approved open source license. This summary is for convenience only; the applicable license text governs. Apache-2.0 covers the client packages and `proto/` listed above; the server, native engine, and KV offloader remain under the root [`LICENSE`](LICENSE).
+BUSL-1.1 is not an OSI-approved open source license. This summary is for convenience only; the applicable license text governs. Apache-2.0 covers the client packages and `proto/` listed above; the server, native engine, and KV offloader remain under the root [`LICENSE`](LICENSE).
 
 **Commercial & licensing inquiries.** [GitHub Discussions](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/discussions) is the contact path for general questions and commercial inquiries temporarily, until a private `licensing@` contact email is added.
 

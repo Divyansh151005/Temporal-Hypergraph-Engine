@@ -4,6 +4,7 @@ import json
 import random
 from types import SimpleNamespace
 
+import httpx2
 import openai
 import pytest
 
@@ -41,6 +42,11 @@ def fake_llm(replies, tmp_path=None):
     client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
     config = LLMConfig(cache_dir=tmp_path, max_retries=3)
     return LLM(config, client), completions
+
+
+def fake_http_response(status_code, headers=None):
+    request = httpx2.Request("POST", "https://x")
+    return httpx2.Response(status_code, headers=headers or {}, request=request)
 
 
 def test_temporal_normalization():
@@ -153,7 +159,7 @@ def test_llm_article_retries_until_entities_are_mentioned(tmp_path):
 
 def test_llm_router_validates_retries_caches_and_falls_back(tmp_path, monkeypatch):
     monkeypatch.setattr("time.sleep", lambda _s: None)
-    request = SimpleNamespace(method="POST", url="https://x", headers={})
+    request = httpx2.Request("POST", "https://x")
     transient = openai.APIConnectionError(request=request)
     llm, completions = fake_llm([transient, "not json", json.dumps({"answer": 4}), json.dumps({"answer": "Ada"})], tmp_path)
     assert llm.complete_json("sys", "q", "answer") == {"answer": "Ada"}
@@ -163,7 +169,7 @@ def test_llm_router_validates_retries_caches_and_falls_back(tmp_path, monkeypatc
     assert llm.complete_json("sys", "q", "answer") == {"answer": "Ada"}
     assert len(completions.calls) == 4
 
-    response = SimpleNamespace(status_code=400, headers={}, request=request)
+    response = fake_http_response(400)
     rejected = openai.BadRequestError("response_format json_schema is not supported", response=response, body=None)
     llm, completions = fake_llm([rejected, json.dumps({"answer": "Bo"})])
     llm.config.cache_dir = None
@@ -222,7 +228,7 @@ def test_extraction_normalizes_to_graph_shape(tmp_path):
 def test_single_provider_waits_out_a_long_retry_delay(monkeypatch):
     sleeps = []
     monkeypatch.setattr("time.sleep", sleeps.append)
-    response = SimpleNamespace(status_code=429, headers={}, request=SimpleNamespace(method="POST", url="https://x"))
+    response = fake_http_response(429)
     quota = openai.RateLimitError("Rate limit reached. Please try again in 42.5s.", response=response, body=None)
     llm, completions = fake_llm([quota, '{"answer": 7}', '{"answer": "Ada"}'])
     llm.config.cache_dir = None
@@ -230,7 +236,7 @@ def test_single_provider_waits_out_a_long_retry_delay(monkeypatch):
     assert sleeps[0] >= 42.5 and len(completions.calls) == 3
 
     unauthorized = openai.AuthenticationError(
-        "bad key", response=SimpleNamespace(status_code=401, headers={}, request=response.request), body=None
+        "bad key", response=fake_http_response(401), body=None
     )
     llm, _ = fake_llm([unauthorized])
     llm.config.cache_dir = None

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "hypergraph-evaluation"
 version = "2.0.1"
 description = "Synthetic data generation, extraction and F1 evaluation for the Temporal Hypergraph Engine"
 requires-python = ">=3.10"
-license = { text = "SSPL-1.0" }
+license = "BUSL-1.1"
+license-files = ["LICENSE"]
 urls = { Homepage = "https://github.com/Divyansh151005/Temporal-Hypergraph-Engine", Repository = "https://github.com/Divyansh151005/Temporal-Hypergraph-Engine", Documentation = "https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/docs/05-extraction-benchmarks.txt" }
 dependencies = [
     "numpy>=1.24",

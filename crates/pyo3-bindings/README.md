@@ -75,9 +75,11 @@ staging on CUDA, layout checks, eviction planning), use
 
 ## License
 
-Licensed under the [Server Side Public License, version 1](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/LICENSE)
-(SSPL-1.0). Free to run, modify and embed in your own applications; offering the
-engine to third parties as a managed service requires releasing your service
-stack under the SSPL. Versions below 2.0.0 are deprecated and unsupported.
+Licensed under the [Business Source License 1.1](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/LICENSE)
+(BUSL-1.1). Free for non-production use and internal single-node deployments;
+hosting, embedding, bundling, white-label distribution, and multi-node or
+clustered production use require a commercial license. Versions `2.0.0`–`2.0.1`
+remain under SSPL-1.0 as published. Versions below 2.0.0 are deprecated and
+unsupported.
 
 Source, benchmarks and issue tracker: <https://github.com/Divyansh151005/Temporal-Hypergraph-Engine>
