@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -193,6 +194,8 @@ class ThgAdapter(MemoryBackendAdapter):
 
     def reset(self, *, run_id: str, storage_dir: Path) -> None:
         self.close()
+        if storage_dir.exists():
+            shutil.rmtree(storage_dir)
         storage_dir.mkdir(parents=True, exist_ok=True)
         self._storage_dir = storage_dir
         self._ledger = []
@@ -252,6 +255,7 @@ class ThgAdapter(MemoryBackendAdapter):
                 text,
                 supersedes_edge_id=supersedes_edge_id,
             )
+            recorded_at_ns = int(self._engine.hyperedge_belief(edge_id)[0])
         else:
             assert self._client is not None
             edge = Hyperedge(event_type, participants, valid_from, valid_to, text, 1.0, vector)
@@ -339,6 +343,12 @@ class ThgAdapter(MemoryBackendAdapter):
             for row in rows:
                 meta = ledger_by_id.get(row["id"], {})
                 participants = list(row.get("participants") or [])
+                recorded_at_ns = row.get("recorded_at_ns")
+                if recorded_at_ns is None:
+                    recorded_at_ns = meta.get("recorded_at_ns")
+                superseded_at_ns = row.get("superseded_at_ns")
+                if superseded_at_ns is None:
+                    superseded_at_ns = meta.get("superseded_at_ns")
                 hits.append(
                     SearchHit(
                         text=self._render_hit_text(
@@ -351,8 +361,8 @@ class ThgAdapter(MemoryBackendAdapter):
                         source_ids=[row["id"]],
                         valid_from=row.get("valid_from"),
                         valid_to=row.get("valid_to"),
-                        recorded_at_ns=meta.get("recorded_at_ns"),
-                        superseded_at_ns=meta.get("superseded_at_ns"),
+                        recorded_at_ns=recorded_at_ns,
+                        superseded_at_ns=superseded_at_ns,
                         participants=participants,
                     )
                 )
@@ -418,19 +428,9 @@ class ThgAdapter(MemoryBackendAdapter):
         self._engine = None
 
     def _render_hit_text(self, edge_id: str, summary: str, event_type: str, participants: list[str]) -> str:
-        """Prefer engine summary; fall back to ingest ledger text for superseded edges.
-
-        gRPC ``engine.summary`` looks up live hyperedges only, so a fact returned
-        under ``known_at`` after a later correction can arrive with an empty
-        summary. Track 5 scores context text, so the harness restores the
-        ingested fact string from the ledger.
-        """
-        if summary:
-            return summary
-        for row in self._ledger:
-            if row.get("id") == edge_id and row.get("text"):
-                return str(row["text"])
-        return f"{event_type}({', '.join(participants)})"
+        """Return the engine summary. Track 5 scores this text directly."""
+        del edge_id, event_type, participants
+        return summary
 
     def _scope_hits(self, hits: list[SearchHit], session_id: str | None) -> list[SearchHit]:
         if not session_id:

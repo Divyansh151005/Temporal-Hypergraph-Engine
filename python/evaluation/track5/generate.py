@@ -107,7 +107,7 @@ def generate_corpus(mode: str = "smoke", seed: int = 7) -> dict[str, Any]:
             "id": f"q-{scenario['id']}-phantom",
             "scenario_id": scenario["id"],
             "type": "phantom",
-            "text": f"Before the correction, what was believed about {org}?",
+            "text": f"What was recorded about {org} as of the original belief time?",
             "as_of": valid_from,
             "gold": gold_facts[0]["text"],
             "gold_ids": [fact_id],

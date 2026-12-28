@@ -444,6 +444,65 @@ async fn summaries_session_history_traversal_and_delete() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn known_at_returns_superseded_summary() {
+    let server = start_server().await;
+    let mut client = connect(&server.socket).await;
+    let original = client
+        .insert_hyperedge(record("ROLE", &["Ada", "Acme"], 10, "Ada was CTO"))
+        .await
+        .unwrap()
+        .into_inner();
+    let before = client
+        .traverse_temporal_context(pb::TraverseTemporalRequest {
+            seed_entity_ids: vec!["Ada".into()],
+            k_hops: 1,
+            as_of_epoch: 20,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let known_at_ns = before.matched_edges[0]
+        .recorded_at_ns
+        .expect("insert stamps recorded_at_ns");
+
+    client
+        .delete_hyperedges(pb::DeleteHyperedgesRequest {
+            hyperedge_ids: vec![original.hyperedge_id],
+        })
+        .await
+        .unwrap();
+
+    let latest = client
+        .traverse_temporal_context(pb::TraverseTemporalRequest {
+            seed_entity_ids: vec!["Ada".into()],
+            k_hops: 1,
+            as_of_epoch: 20,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(latest.matched_edges.is_empty());
+
+    let historical = client
+        .traverse_temporal_context(pb::TraverseTemporalRequest {
+            seed_entity_ids: vec!["Ada".into()],
+            k_hops: 1,
+            as_of_epoch: 20,
+            known_at_ns: Some(known_at_ns),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(historical.matched_edges.len(), 1);
+    assert_eq!(historical.matched_edges[0].summary, "Ada was CTO");
+    assert!(!historical.matched_edges[0].summary.is_empty());
+    assert!(!historical.matched_edges[0].summary.starts_with("TURN("));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn api_key_is_enforced_when_configured() {
     let server = common::start_server_with_auth(grpc_server::ApiKeyCheck::new(Some("k3y"))).await;
     let mut client = connect(&server.socket).await;

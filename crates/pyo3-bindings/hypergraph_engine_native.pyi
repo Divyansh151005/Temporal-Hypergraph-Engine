@@ -18,6 +18,8 @@ class ScoredHyperedge(TypedDict):
     confidence: float
     score: float
     summary: Optional[str]
+    recorded_at_ns: int
+    superseded_at_ns: Optional[int]
     embedding: Optional[bytes]
 
 class EngineStats(TypedDict):
@@ -47,6 +49,8 @@ class NativeHypergraphEngine:
         supersedes_edge_id: Optional[str] = None,
     ) -> str:
         """Raises ValueError when the buffer length is not a multiple of 4."""
+    def hyperedge_belief(self, hyperedge_id: str) -> tuple[int, Optional[int]]:
+        """``(recorded_at_ns, superseded_at_ns)`` including superseded history."""
     def query_temporal(
         self,
         query_bytes: bytes,

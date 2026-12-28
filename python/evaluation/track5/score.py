@@ -105,9 +105,6 @@ def summarize(rows: list[dict[str, Any]], *, seed: int = 7) -> dict[str, Any]:
     keys = ("em", "f1", "abstention", "stale", "phantom", "nary", "recovered")
     summary = {key: bootstrap_ci([float(r[key]) for r in rows], resamples=1000, seed=seed) for key in keys}
     phantom_rows = [r for r in rows if r.get("phantom_probe")]
-    summary["phantom_leakage_rate"] = bootstrap_ci(
-        [float(r.get("phantom_leaked") or 0.0) for r in phantom_rows], resamples=1000, seed=seed
-    )
     summary["stale_fact_rate"] = bootstrap_ci(
         [float(r.get("stale_fact") or 0.0) for r in rows], resamples=1000, seed=seed
     )
@@ -115,6 +112,15 @@ def summarize(rows: list[dict[str, Any]], *, seed: int = 7) -> dict[str, Any]:
     summary["mean_context_tokens"] = float(sum(token_values) / len(token_values)) if token_values else 0.0
     summary["context_tokens"] = bootstrap_ci(token_values, resamples=1000, seed=seed)
     if phantom_rows:
+        turn_leak = bootstrap_ci(
+            [float(r.get("phantom_leaked") or 0.0) for r in phantom_rows], resamples=1000, seed=seed
+        )
+        corr_leak = bootstrap_ci(
+            [float(r.get("correction_leaked") or 0.0) for r in phantom_rows], resamples=1000, seed=seed
+        )
+        summary["phantom_turn_leakage_rate"] = turn_leak
+        summary["phantom_correction_leakage_rate"] = corr_leak
+        summary["phantom_leakage_rate"] = turn_leak
         summary["phantom_f1"] = bootstrap_ci([float(r["f1"]) for r in phantom_rows], resamples=1000, seed=seed)
         summary["n_phantom"] = len(phantom_rows)
     return summary

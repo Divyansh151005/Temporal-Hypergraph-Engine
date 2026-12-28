@@ -132,6 +132,61 @@ fn duplicates_and_aliases() {
 }
 
 #[test]
+fn duplicate_correction_still_supersedes_target() {
+    let engine = ConcurrentHypergraphEngine::new_test();
+    let original = engine
+        .insert(NewHyperedge::new("TURN", ["Ada", "Acme"], 10).summary("Ada was CTO"))
+        .unwrap();
+    let correction = engine
+        .insert(
+            NewHyperedge::new("CORRECTION", ["Ada", "Acme"], 20)
+                .summary("Ada is CEO")
+                .supersedes(original.id.to_u64()),
+        )
+        .unwrap();
+    let replayed_original = engine
+        .insert(NewHyperedge::new("TURN", ["Ada", "Acme"], 10).summary("Ada was CTO"))
+        .unwrap();
+    assert_ne!(replayed_original.id, original.id);
+    let replayed_correction = engine
+        .insert(
+            NewHyperedge::new("CORRECTION", ["Ada", "Acme"], 20)
+                .summary("Ada is CEO")
+                .supersedes(replayed_original.id.to_u64()),
+        )
+        .unwrap();
+    assert_eq!(replayed_correction.resolution, Resolution::Duplicate);
+    assert_eq!(replayed_correction.id, correction.id);
+    assert!(engine.hyperedge(replayed_original.id).is_none());
+    assert_eq!(
+        engine.summary(replayed_original.id).as_deref(),
+        Some("Ada was CTO")
+    );
+    let live: Vec<_> = engine.snapshot().iter_hyperedges().map(|e| e.id).collect();
+    assert_eq!(live, vec![correction.id]);
+}
+
+#[test]
+fn duplicate_payload_does_not_supersede_itself() {
+    let engine = ConcurrentHypergraphEngine::new_test();
+    let edge = engine
+        .insert(NewHyperedge::new("TURN", ["Ada", "Acme"], 10).summary("Ada was CTO"))
+        .unwrap();
+    let replay = engine
+        .insert(
+            NewHyperedge::new("TURN", ["Ada", "Acme"], 10)
+                .summary("Ada was CTO")
+                .supersedes(edge.id.to_u64()),
+        )
+        .unwrap();
+    assert_eq!(replay.resolution, Resolution::Duplicate);
+    assert_eq!(replay.id, edge.id);
+    assert!(engine.hyperedge(edge.id).is_some());
+    assert_eq!(engine.summary(edge.id).as_deref(), Some("Ada was CTO"));
+    assert_eq!(engine.snapshot().live_hyperedge_count(), 1);
+}
+
+#[test]
 fn validation_errors_leave_state_untouched() {
     let engine = ConcurrentHypergraphEngine::in_memory(EngineConfig {
         embedding_dim: 4,
@@ -420,15 +475,43 @@ fn summaries_survive_wal_replay_checkpoint_and_delete() {
     assert_eq!(engine.summary(plain), None);
 
     engine.soft_delete_hyperedge(dropped).unwrap();
-    assert_eq!(engine.summary(dropped), None);
+    assert_eq!(engine.summary(dropped).as_deref(), Some("bye"));
     assert_eq!(engine.snapshot().payload_bytes(), 5);
     engine.checkpoint().unwrap();
     drop(engine);
 
     let engine = open(dir.path());
     assert_eq!(engine.summary(kept).as_deref(), Some("hello"));
-    assert_eq!(engine.summary(dropped), None);
+    assert_eq!(engine.summary(dropped).as_deref(), Some("bye"));
     assert_eq!(engine.snapshot().payload_bytes(), 5);
+}
+
+#[test]
+fn summary_resolves_for_superseded_edge_under_known_at() {
+    let engine = ConcurrentHypergraphEngine::new_test();
+    let original = engine
+        .insert(NewHyperedge::new("ROLE", ["Ada", "Acme"], 10).summary("Ada was CTO"))
+        .unwrap();
+    let recorded = engine
+        .hyperedge_including_history(original.id)
+        .unwrap()
+        .recorded_at;
+    engine.soft_delete_hyperedge(original.id).unwrap();
+
+    assert!(engine.hyperedge(original.id).is_none());
+    assert_eq!(engine.summary(original.id).as_deref(), Some("Ada was CTO"));
+
+    let seeds = ["Ada".to_owned()];
+    let historical = engine.traverse_query(&TraversalQuery {
+        known_at: Some(recorded),
+        ..TraversalQuery::new(&seeds, 1, 20)
+    });
+    assert_eq!(historical.len(), 1);
+    assert_eq!(historical[0].edge.id, original.id);
+    assert_eq!(
+        engine.summary(historical[0].edge.id).as_deref(),
+        Some("Ada was CTO")
+    );
 }
 
 #[test]

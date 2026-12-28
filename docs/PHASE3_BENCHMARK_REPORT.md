@@ -1,6 +1,6 @@
 # Phase 3 Benchmark Report
 
-Generated 2026-12-27T18:04:29+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/smoke`.
+Generated 2026-12-28T05:01:12+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/smoke`.
 Every number below is read from measured result JSON. Missing backends are omitted or marked `not_run`.
 
 | Track | Backend | Status | Oracle | Storage-layer | known_at | subsecond known_at | Metric |
@@ -17,9 +17,9 @@ Every number below is read from measured result JSON. Missing backends are omitt
 | 4 | full_context | ok | False | False | False | False | score 0.000 [0.000, 0.000] |
 | 4 | hybrid_rag | ok | False | False | False | False | score 0.000 [0.000, 0.000] |
 | 4 | thg_pyo3 | ok | False | False | True | False | score 0.000 [0.000, 0.000] |
-| 5 | hybrid_rag | ok | False | False | False | False | F1 0.665 [0.546, 0.789] |
+| 5 | hybrid_rag | ok | False | False | False | False | F1 0.492 [0.368, 0.622] |
 | 5 | thg_grpc_tcp | ok | False | False | True | True | F1 0.760 [0.607, 0.905] |
-| 5 | thg_pyo3 | ok | False | False | True | False | F1 0.641 [0.508, 0.783] |
+| 5 | thg_pyo3 | ok | False | False | True | False | F1 0.709 [0.479, 0.891] |
 | 6 | bm25_dense | ok | True | True | False | False | F1 0.035 [0.027, 0.044]; Jaccard vs networkx_temporal 0.076 [0.064, 0.091] |
 | 6 | faiss | ok | True | True | False | False | F1 0.035 [0.027, 0.044]; Jaccard vs networkx_temporal 0.076 [0.064, 0.091] |
 | 6 | faiss_hnsw | ok | True | True | False | False | F1 0.030 [0.023, 0.039]; Jaccard vs networkx_temporal 0.075 [0.063, 0.089] |
@@ -33,11 +33,11 @@ Every number below is read from measured result JSON. Missing backends are omitt
 
 ## Track 5 bitemporal table
 
-| Backend | n scored | F1 full | F1 matched-15 | phantom F1 | phantom_leakage_rate | stale_fact_rate | mean_context_tokens |
-|---|---|---|---|---|---|---|---|
-| hybrid_rag | 21 | 0.665 [0.546, 0.789] | 0.604 [0.453, 0.760] | 0.866 [0.862, 0.870] | 0.000 [0.000, 0.000] | 0.762 [0.571, 0.905] | 44.7 |
-| thg_grpc_tcp | 21 | 0.760 [0.607, 0.905] | 0.709 [0.479, 0.891] | 0.866 [0.862, 0.870] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 24.3 |
-| thg_pyo3 | 15 | 0.641 [0.508, 0.783] | 0.641 [0.508, 0.783] | — | 0.000 [0.000, 0.000] | 1.000 [1.000, 1.000] | 55.0 |
+| Backend | n scored | F1 full | F1 matched-15 | phantom F1 | phantom_turn_leakage_rate | phantom_correction_leakage_rate | stale_fact_rate | mean_context_tokens |
+|---|---|---|---|---|---|---|---|---|
+| hybrid_rag | 21 | 0.492 [0.368, 0.622] | 0.557 [0.394, 0.727] | 0.278 [0.257, 0.290] | 1.000 [1.000, 1.000] | 0.000 [0.000, 0.000] | 0.524 [0.286, 0.714] | 32.8 |
+| thg_grpc_tcp | 21 | 0.760 [0.607, 0.905] | 0.709 [0.479, 0.891] | 0.866 [0.862, 0.870] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 24.3 |
+| thg_pyo3 | 15 | 0.709 [0.479, 0.891] | 0.709 [0.479, 0.891] | — | — | — | 0.000 [0.000, 0.000] | 21.4 |
 
 ## Track 6 storage-layer table
 
@@ -67,7 +67,11 @@ Every number below is read from measured result JSON. Missing backends are omitt
 
 - Track 6 is storage-layer / oracle-seed and is not a Tracks 1–5 headline.
 - Track 5 `F1 matched-15` is scored only on items answered by `thg_pyo3`, `thg_grpc_tcp`, and `hybrid_rag`.
-- Track 5 `phantom_leakage_rate` is the fraction of phantom probes returning any fact with `recorded_at_ns > known_at_ns`.
+- Track 5 `phantom_turn_leakage_rate` is the fraction of phantom probes returning any fact with `recorded_at_ns > known_at_ns`.
+- Track 5 `phantom_correction_leakage_rate` is the fraction of phantom probes returning the post-`known_at` correction/retraction turn.
+- Track 5 phantom leakage columns are `—` when a backend skipped those probes.
+- Track 5 phantom probes ask what was recorded as of the original belief time, with the later correction already ingested.
+- Track 5 `hybrid_rag` headline retrieval uses `top_k=3`; phantom correction leakage at `top_k=1` and `top_k=3` is recorded in the result JSON.
 - Track 5 `stale_fact_rate` is the fraction of scored queries returning a fact already superseded at the query as-of time.
 - Track 5 `mean_context_tokens` counts retrieved context with tiktoken `o200k_base`.
 - Competitor scores are omitted unless that backend actually ran.

@@ -1123,14 +1123,24 @@ impl ConcurrentHypergraphEngine {
         let mut valid_to = edge.valid_to;
         let mut resolution = Resolution::Inserted;
         let mut truncated = Vec::new();
+        let mut duplicate_of = None;
         for command in commands {
             match command {
-                WalMutationCommand::DropDuplicate { duplicate_of } => {
-                    return Ok(InsertOutcome {
-                        id: HyperedgeId::from_u64(duplicate_of),
-                        resolution: Resolution::Duplicate,
-                        truncated: Vec::new(),
-                    });
+                WalMutationCommand::DropDuplicate {
+                    duplicate_of: existing,
+                } => {
+                    // A duplicate correction must still honor `supersedes_edge_id`.
+                    // Returning early left the explicit target live next to the
+                    // already-stored correction.
+                    if edge.supersedes_edge_id.is_none() {
+                        return Ok(InsertOutcome {
+                            id: HyperedgeId::from_u64(existing),
+                            resolution: Resolution::Duplicate,
+                            truncated: Vec::new(),
+                        });
+                    }
+                    duplicate_of = Some(existing);
+                    break;
                 }
                 WalMutationCommand::MergeAlias {
                     canonical,
@@ -1155,7 +1165,12 @@ impl ConcurrentHypergraphEngine {
         }
 
         if let Some(target) = edge.supersedes_edge_id {
-            truncated.push((HyperedgeId::from_u64(target), edge.valid_from));
+            // Duplicate payload must not supersede itself: existing_id != supersedes_edge_id.
+            let existing_id = duplicate_of;
+            let supersedes_edge_id = Some(target);
+            if existing_id != supersedes_edge_id {
+                truncated.push((HyperedgeId::from_u64(target), edge.valid_from));
+            }
         }
         for &(id, end) in &truncated {
             let predecessor = writer
@@ -1202,6 +1217,13 @@ impl ConcurrentHypergraphEngine {
             }
         }
         self.last_ts_ns.store(writer.last_ts_ns, Ordering::Relaxed);
+        if let Some(existing) = duplicate_of {
+            return Ok(InsertOutcome {
+                id: HyperedgeId::from_u64(existing),
+                resolution: Resolution::Duplicate,
+                truncated: truncated.into_iter().map(|(id, _)| id).collect(),
+            });
+        }
         let event_type = self
             .event_types
             .entry(event_type_hash)
@@ -1401,10 +1423,14 @@ impl ConcurrentHypergraphEngine {
             .collect()
     }
 
-    /// Text payload of a live hyperedge.
+    /// Text payload of a hyperedge, including superseded history.
+    ///
+    /// Bitemporal `known_at` queries can return edges that are no longer live.
+    /// Those edges keep their payload until a hard delete, so summary lookup
+    /// must not require [`Self::hyperedge`] / live belief.
     pub fn summary(&self, id: HyperedgeId) -> Option<Arc<str>> {
         let snapshot = self.graph_snapshot.load();
-        let edge = snapshot.live_hyperedge(id)?;
+        let edge = snapshot.hyperedge(id)?;
         snapshot.payload(edge).cloned()
     }
 

@@ -27,7 +27,15 @@ def load_records(directory: Path) -> list[dict[str, Any]]:
 def fmt_ci(metric: Any) -> str:
     if not isinstance(metric, dict) or "point" not in metric:
         return "—"
+    if metric.get("n") == 0:
+        return "—"
     return f"{metric['point']:.3f} [{metric['low']:.3f}, {metric['high']:.3f}]"
+
+
+def fmt_phantom(metrics: dict[str, Any], key: str) -> str:
+    if not metrics.get("n_phantom"):
+        return "—"
+    return fmt_ci(metrics.get(key))
 
 
 def render(records: list[dict[str, Any]], source: Path) -> str:
@@ -66,9 +74,9 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
         )
     lines += ["", "## Track 5 bitemporal table", ""]
     lines.append(
-        "| Backend | n scored | F1 full | F1 matched-15 | phantom F1 | phantom_leakage_rate | stale_fact_rate | mean_context_tokens |"
+        "| Backend | n scored | F1 full | F1 matched-15 | phantom F1 | phantom_turn_leakage_rate | phantom_correction_leakage_rate | stale_fact_rate | mean_context_tokens |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|")
     for rec in records:
         if rec.get("track") != "5" or rec.get("status") == "not_run":
             continue
@@ -77,8 +85,10 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
         token_cell = f"{tokens:.1f}" if isinstance(tokens, (int, float)) else "—"
         lines.append(
             f"| {rec.get('backend')} | {metrics.get('n_scored', '—')} | {fmt_ci(metrics.get('f1'))} | "
-            f"{fmt_ci(metrics.get('f1_matched_15'))} | {fmt_ci(metrics.get('phantom_f1'))} | "
-            f"{fmt_ci(metrics.get('phantom_leakage_rate'))} | {fmt_ci(metrics.get('stale_fact_rate'))} | {token_cell} |"
+            f"{fmt_ci(metrics.get('f1_matched_15'))} | {fmt_phantom(metrics, 'phantom_f1')} | "
+            f"{fmt_phantom(metrics, 'phantom_turn_leakage_rate')} | "
+            f"{fmt_phantom(metrics, 'phantom_correction_leakage_rate')} | "
+            f"{fmt_ci(metrics.get('stale_fact_rate'))} | {token_cell} |"
         )
     lines += ["", "## Track 6 storage-layer table", ""]
     lines.append("| Backend | F1 | Recall | Stale | p50 ms | p95 ms | p99 ms | max ms | Jaccard vs networkx_temporal |")
@@ -106,7 +116,11 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
     lines += ["", "## Notes", ""]
     lines.append("- Track 6 is storage-layer / oracle-seed and is not a Tracks 1–5 headline.")
     lines.append("- Track 5 `F1 matched-15` is scored only on items answered by `thg_pyo3`, `thg_grpc_tcp`, and `hybrid_rag`.")
-    lines.append("- Track 5 `phantom_leakage_rate` is the fraction of phantom probes returning any fact with `recorded_at_ns > known_at_ns`.")
+    lines.append("- Track 5 `phantom_turn_leakage_rate` is the fraction of phantom probes returning any fact with `recorded_at_ns > known_at_ns`.")
+    lines.append("- Track 5 `phantom_correction_leakage_rate` is the fraction of phantom probes returning the post-`known_at` correction/retraction turn.")
+    lines.append("- Track 5 phantom leakage columns are `—` when a backend skipped those probes.")
+    lines.append("- Track 5 phantom probes ask what was recorded as of the original belief time, with the later correction already ingested.")
+    lines.append("- Track 5 `hybrid_rag` headline retrieval uses `top_k=3`; phantom correction leakage at `top_k=1` and `top_k=3` is recorded in the result JSON.")
     lines.append("- Track 5 `stale_fact_rate` is the fraction of scored queries returning a fact already superseded at the query as-of time.")
     lines.append("- Track 5 `mean_context_tokens` counts retrieved context with tiktoken `o200k_base`.")
     lines.append("- Competitor scores are omitted unless that backend actually ran.")

@@ -158,6 +158,19 @@ def run_track5(
                     latest_known_at_ns = adapter.last_recorded_at_ns()
                 elif ledger:
                     latest_known_at_ns = ledger[-1].get("recorded_at_ns")
+                last_turn_ts = max((turn.timestamp for turn in turns), default=None)
+                correction_ingested = bool(
+                    correction_text
+                    and any(
+                        (row.get("text") or "") == correction_text
+                        or correction_text in (row.get("text") or "")
+                        for row in ledger
+                    )
+                )
+                if isinstance(adapter, HybridRagAdapter) and correction_text:
+                    correction_ingested = correction_ingested or any(
+                        correction_text in turn.text for turn in adapter._docs.values()
+                    )
                 for question in questions_by_scenario.get(scenario["id"], []):
                     needs_ns = bool(question.get("requires_known_at_ns") or question.get("phantom_probe"))
                     if needs_ns and isinstance(adapter, ThgAdapter) and adapter.transport == "pyo3":
@@ -171,6 +184,10 @@ def run_track5(
                         })
                         notes.append(f"{question['id']}: excluded on thg_pyo3; known_at_ns requires gRPC")
                         continue
+                    if question.get("phantom_probe") and not correction_ingested:
+                        raise RuntimeError(
+                            f"{question['id']}: phantom probe ran before the correction turn was ingested"
+                        )
                     known_at = None
                     known_at_ns = None
                     if isinstance(adapter, ThgAdapter):
@@ -183,10 +200,15 @@ def run_track5(
                         if adapter.transport == "pyo3":
                             known_at = None if known_at_ns is None else int(known_at_ns) // 1_000_000_000
                             known_at_ns = None
+                    top_k = 3 if backend == "hybrid_rag" else 8
+                    query_as_of = question["as_of"]
+                    if question.get("phantom_probe") and backend == "hybrid_rag" and last_turn_ts is not None:
+                        # Correction is already ingested; query-time as_of lets RAG retrieve it.
+                        query_as_of = last_turn_ts
                     search_kwargs: dict[str, Any] = {
-                        "as_of": question["as_of"],
+                        "as_of": query_as_of,
                         "known_at": known_at,
-                        "top_k": 8,
+                        "top_k": top_k,
                         "session_id": session_id,
                     }
                     if isinstance(adapter, ThgAdapter) and known_at_ns is not None:
@@ -205,6 +227,25 @@ def run_track5(
                     scored = score_question(q, answer, hits, ledger)
                     if question.get("phantom_probe"):
                         scored["correction_text"] = correction_text
+                        scored["correction_ingested"] = correction_ingested
+                        scored["query_as_of"] = query_as_of
+                        scored["top_k"] = top_k
+                        if backend == "hybrid_rag":
+                            alt = {}
+                            for alt_k in (1, 3):
+                                alt_kwargs = dict(search_kwargs)
+                                alt_kwargs["top_k"] = alt_k
+                                alt_result = adapter.search(question["text"], **alt_kwargs)
+                                alt_hits = [h.__dict__ for h in alt_result.contexts]
+                                alt_context = " ".join(h.text for h in alt_result.contexts)
+                                alt_answer = alt_context[:240] if alt_context else "UNKNOWN"
+                                alt_scored = score_question(q, alt_answer, alt_hits, ledger)
+                                alt[str(alt_k)] = {
+                                    "phantom_leaked": alt_scored["phantom_leaked"],
+                                    "correction_leaked": alt_scored["correction_leaked"],
+                                    "contexts": alt_scored["contexts"],
+                                }
+                            scored["phantom_topk"] = alt
                     rows.append(scored)
             adapter.close()
         except Exception as error:  # noqa: BLE001
@@ -218,6 +259,7 @@ def run_track5(
             "decay_lambda": decay_lambda if backend.startswith("thg_") else None,
             "session_scoped": True,
             "linker": "surface-alias" if backend.startswith("thg_") else "hybrid_rag",
+            "top_k": 3 if backend == "hybrid_rag" else 8,
         }
         record = empty_result(
             run_id=run_id,
@@ -248,6 +290,16 @@ def run_track5(
             record["metrics"]["n_scored"] = len(scored)
             record["metrics"]["n_excluded"] = len(rows) - len(scored)
             record["metrics"]["n_full"] = len(scored)
+            phantom_scored = [row for row in scored if row.get("phantom_probe")]
+            if phantom_scored and backend == "hybrid_rag":
+                for alt_k in ("1", "3"):
+                    leaked = [
+                        float((row.get("phantom_topk") or {}).get(alt_k, {}).get("correction_leaked") or 0.0)
+                        for row in phantom_scored
+                    ]
+                    record["metrics"][f"phantom_correction_leakage_top_k_{alt_k}"] = (
+                        float(sum(leaked) / len(leaked)) if leaked else 0.0
+                    )
             if latencies:
                 record["metrics"]["latency_ns"] = latency_summary_ns(latencies)
             record["per_query"] = rows

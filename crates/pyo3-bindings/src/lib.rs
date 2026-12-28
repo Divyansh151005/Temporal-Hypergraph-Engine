@@ -133,6 +133,8 @@ impl NativeHypergraphEngine {
             "summary",
             self.engine.summary(edge.id).map(|s| s.to_string()),
         )?;
+        dict.set_item("recorded_at_ns", edge.recorded_at)?;
+        dict.set_item("superseded_at_ns", edge.superseded_at)?;
         let embedding = with_embedding
             .then(|| self.engine.embedding(edge.id))
             .flatten()
@@ -225,6 +227,17 @@ impl NativeHypergraphEngine {
             }
             let outcome = self.engine.insert(edge).map_err(engine_err)?;
             Ok(format_hyperedge_id(outcome.id))
+        })
+    }
+
+    /// Belief timestamps of a hyperedge, including superseded history.
+    fn hyperedge_belief(&self, py: Python<'_>, hyperedge_id: &str) -> PyResult<(i64, Option<i64>)> {
+        let id = parse_hyperedge_id(hyperedge_id).map_err(engine_err)?;
+        py.allow_threads(|| {
+            let edge = self.engine.hyperedge_including_history(id).ok_or_else(|| {
+                PyKeyError::new_err(format!("hyperedge {hyperedge_id} not found"))
+            })?;
+            Ok((edge.recorded_at, edge.superseded_at))
         })
     }
 
