@@ -1,15 +1,26 @@
 {
-  "as_of": "2026-12-27",
+  "as_of": "2026-12-28",
   "verify_before_paid_run": true,
   "currency": "USD",
-  "source_url": "https://developers.openai.com/api/docs/models/gpt-4o-mini",
-  "retrieved_at": "2026-12-27",
-  "notes": "Planning table only. Re-verify every rate before a paid run. Model ids are config, not code constants.",
+  "source_url": "https://developers.openai.com/api/docs/models/gpt-6-luna",
+  "retrieved_at": "2026-12-28",
+  "notes": "Planning table only. Re-verify every rate before a paid run. Model ids are config, not code constants. openai:gpt-4o-mini leaves the OpenAI API on 2027-01-14; Phase 3 extract/answer estimates use openai:gpt-6-luna. Judge stays a non-OpenAI family (groq/xai per DEFAULT_CHAINS) and is not billed at Luna rates. gpt-6-luna Batch API is 50% of Standard. Prompts above 272K input tokens use 2x input and 1.5x output for the full request. reasoning_effort=none is required on Chat Completions extract/answer calls so default medium reasoning does not multiply cost.",
   "models": {
+    "openai:gpt-6-luna": {
+      "input_per_million": 0.10,
+      "output_per_million": 0.50,
+      "cached_input_per_million": 0.01,
+      "long_context_threshold_tokens": 272000,
+      "long_input_multiplier": 2.0,
+      "long_output_multiplier": 1.5,
+      "batch_multiplier": 0.5,
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6-luna"
+    },
     "openai:gpt-4o-mini": {
       "input_per_million": 0.15,
       "output_per_million": 0.60,
-      "source_url": "https://developers.openai.com/api/docs/models/gpt-4o-mini"
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-4o-mini",
+      "deprecated_api_removal": "2027-01-14"
     }
   }
 }

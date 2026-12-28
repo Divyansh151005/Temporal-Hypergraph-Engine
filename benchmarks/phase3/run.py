@@ -31,7 +31,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--estimate-only", action="store_true")
     parser.add_argument("--i-accept-estimate", action="store_true")
     parser.add_argument("--skip-llm", action="store_true")
-    parser.add_argument("--extract-llm", default="openai:gpt-4o-mini")
+    parser.add_argument("--extract-llm", default="openai:gpt-6-luna")
     parser.add_argument("--out", default="")
     parser.add_argument("--seed", type=int, default=7)
     return parser.parse_args()
@@ -45,7 +45,8 @@ def main() -> int:
     run_dir = Path(args.out) if args.out else REPO_ROOT / "results" / "phase3" / run_id
     if not run_dir.is_absolute():
         run_dir = REPO_ROOT / run_dir
-    estimate_path = REPO_ROOT / "results" / "phase3" / "estimates" / f"{args.mode}_{'-'.join(tracks)}.json"
+    backend_slug = "-".join(backends)
+    estimate_path = REPO_ROOT / "results" / "phase3" / "estimates" / f"{args.mode}_{'-'.join(tracks)}_{backend_slug}.json"
 
     if args.estimate_only:
         payload = estimate(
@@ -57,6 +58,25 @@ def main() -> int:
         )
         write_estimate(estimate_path, payload)
         print(json.dumps(payload, indent=2))
+        print(
+            "totals: "
+            f"extract_calls={payload.get('total_extract_calls')} "
+            f"answer_calls={payload.get('total_answer_calls')} "
+            f"judge_calls={payload.get('total_judge_calls')} "
+            f"tokens={payload.get('total_tokens_estimate')} "
+            f"corpus_tokens={payload.get('total_corpus_tokens')} "
+            f"ram_bytes={payload.get('total_ram_bytes_estimate')} "
+            f"usd={payload.get('total_usd_estimate')} "
+            f"usd_batch={payload.get('total_usd_batch_estimate')}"
+        )
+        dedup = payload.get("longmemeval_session_dedup")
+        if dedup:
+            print(
+                "longmemeval_session_dedup: "
+                f"sessions={dedup.get('total_sessions')} unique={dedup.get('unique_sessions')} "
+                f"tokens={dedup.get('total_tokens')} unique_tokens={dedup.get('unique_tokens')} "
+                f"saved_tokens={dedup.get('saved_tokens')}"
+            )
         print(f"wrote {estimate_path}")
         return 0
 

@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 from .pricing import cost_usd, load_pricing, pricing_table_record
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+CACHE = REPO_ROOT / ".cache" / "phase3-datasets"
+EVAL_ROOT = Path(__file__).resolve().parents[1]
+if str(EVAL_ROOT) not in sys.path:
+    sys.path.insert(0, str(EVAL_ROOT))
 
 # Last measured Kaggle 10M ingest: 3.21 GiB RSS / 10e6 edges ≈ 345 bytes/edge.
 # Source: results/extreme_scale (v2.0.0 run). Used only as a RAM envelope.
@@ -43,6 +51,113 @@ EXTRACTING_BACKENDS = {"thg_pyo3", "thg_grpc_uds", "thg_grpc_tcp", "graphiti", "
 NO_LLM_TRACKS = {"0", "6"}
 
 
+def _flatten_text(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, dict):
+        texts: list[str] = []
+        for key in ("text", "content", "question", "answer", "gold"):
+            if key in value:
+                texts.extend(_flatten_text(value[key]))
+        if texts:
+            return texts
+        for nested in value.values():
+            texts.extend(_flatten_text(nested))
+        return texts
+    if isinstance(value, (list, tuple)):
+        texts = []
+        for item in value:
+            texts.extend(_flatten_text(item))
+        return texts
+    return [str(value)]
+
+
+def collect_track_corpus(track: str, mode: str) -> dict[str, Any]:
+    """Load downloaded Track 1–4 corpora or generated Track 5 sessions. No LLM calls."""
+    if track == "5":
+        from hypergraph_evaluation.track5.generate import generate_corpus
+
+        corpus = generate_corpus(mode if mode in {"smoke", "dev", "full"} else "smoke")
+        texts = []
+        for scenario in corpus["scenarios"]:
+            texts.extend(str(turn.get("text") or "") for turn in scenario.get("turns") or [])
+        for question in corpus["questions"]:
+            texts.append(str(question.get("text") or ""))
+        return {
+            "source": "generated",
+            "n_extract_units": len(corpus["scenarios"]),
+            "n_questions": len(corpus["questions"]),
+            "texts": texts,
+        }
+    loaders = {
+        "1": ("locomo10.json", "hypergraph_evaluation.datasets.locomo", "load_locomo"),
+        "2": ("longmemeval_s_cleaned.json", "hypergraph_evaluation.datasets.longmemeval", "load_longmemeval"),
+        "3": ("beam.json", "hypergraph_evaluation.datasets.beam", "load_beam"),
+        "4": ("memoryagentbench.json", "hypergraph_evaluation.datasets.mabench", "load_mabench"),
+    }
+    if track not in loaders:
+        return {"source": "none", "n_extract_units": 0, "n_questions": 0, "texts": []}
+    filename, module_name, loader_name = loaders[track]
+    path = CACHE / filename
+    if not path.exists():
+        return {"source": "missing", "path": str(path), "n_extract_units": 0, "n_questions": 0, "texts": []}
+    module = __import__(module_name, fromlist=[loader_name])
+    loaded = getattr(module, loader_name)(path, split=mode)
+    items = loaded.get("items") or []
+    texts: list[str] = []
+    extract_ids: set[str] = set()
+    seen_corpora: set[str] = set()
+    for item in items:
+        extract_ids.add(str(item.get("conversation_id") or item.get("chat_id") or item.get("id")))
+        corpus_bits = (
+            _flatten_text(item.get("turns"))
+            + _flatten_text(item.get("haystack_sessions"))
+            + _flatten_text(item.get("context"))
+        )
+        corpus_key = hashlib.sha256("\n".join(corpus_bits).encode()).hexdigest() if corpus_bits else ""
+        if corpus_key and corpus_key not in seen_corpora:
+            seen_corpora.add(corpus_key)
+            texts.extend(corpus_bits)
+        elif not corpus_key:
+            texts.extend(corpus_bits)
+        texts.extend(_flatten_text(item.get("question")))
+        texts.extend(_flatten_text(item.get("gold")))
+    extract_unit_tokens: list[int] = []
+    if track == "2":
+        # LongMemEval items are questions; extract units follow unique haystacks already flattened.
+        n_extract_units = len(items)
+        for item in items:
+            extract_unit_tokens.append(_token_count(_flatten_text(item.get("haystack_sessions"))))
+    elif track == "4":
+        n_extract_units = len(items)
+        for item in items:
+            extract_unit_tokens.append(_token_count(_flatten_text(item.get("context"))))
+    else:
+        n_extract_units = len(extract_ids) or len(items)
+        by_extract: dict[str, list[str]] = {}
+        for item in items:
+            key = str(item.get("conversation_id") or item.get("chat_id") or item.get("id"))
+            by_extract.setdefault(key, []).extend(
+                _flatten_text(item.get("turns")) + _flatten_text(item.get("context"))
+            )
+        extract_unit_tokens = [_token_count(parts) for parts in by_extract.values()]
+    payload = {
+        "source": str(path),
+        "n_extract_units": n_extract_units,
+        "n_questions": len(items),
+        "texts": texts,
+        "n_items": loaded.get("n_items", len(items)),
+        "extract_unit_tokens": extract_unit_tokens,
+    }
+    if track == "2":
+        from hypergraph_evaluation.datasets.longmemeval import session_dedup_stats
+
+        payload["session_dedup"] = session_dedup_stats(path)
+    return payload
+
+
 def estimate(
     *,
     tracks: list[str],
@@ -55,18 +170,49 @@ def estimate(
     pricing = load_pricing()
     rows = []
     total_usd = 0.0
+    total_usd_batch = 0.0
+    total_extract = 0
+    total_answer = 0
+    total_judge = 0
+    total_tokens = 0
+    total_ram = 0
+    total_corpus_tokens = 0
+    corpora = {}
     for track in tracks:
         card = TRACK_CARDINALITY.get(track, {}).get(mode, {})
-        n_questions = int(card.get("questions") or card.get("queries") or card.get("items") or 0)
-        n_extract_units = int(
-            card.get("conversations") or card.get("scenarios") or card.get("chats") or card.get("questions") or 0
+        corpus = None if texts is not None else collect_track_corpus(track, mode)
+        if corpus is not None:
+            corpora[track] = {k: v for k, v in corpus.items() if k != "texts"}
+        n_questions = int(
+            (corpus or {}).get("n_questions")
+            or card.get("questions")
+            or card.get("queries")
+            or card.get("items")
+            or 0
         )
-        sample_texts = texts or [f"track {track} placeholder turn {i}" for i in range(max(1, n_extract_units))]
+        n_extract_units = int(
+            (corpus or {}).get("n_extract_units")
+            or card.get("conversations")
+            or card.get("scenarios")
+            or card.get("chats")
+            or card.get("questions")
+            or 0
+        )
+        sample_texts = texts if texts is not None else (corpus or {}).get("texts") or []
+        used_placeholder = False
+        if not sample_texts:
+            sample_texts = [f"track {track} placeholder turn {i}" for i in range(max(1, n_extract_units))]
+            used_placeholder = True
         input_tokens = _token_count(sample_texts)
-        # Scale the tokenizer pass from the sample to the configured cardinality.
-        if n_extract_units and len(sample_texts) < n_extract_units:
+        # Scale the tokenizer pass only when a placeholder/sample is shorter than cardinality.
+        if used_placeholder and n_extract_units and len(sample_texts) < n_extract_units:
             input_tokens = int(input_tokens * (n_extract_units / max(1, len(sample_texts))))
         extract_out = int(input_tokens * 0.35)
+        total_corpus_tokens += input_tokens
+        extract_units = list((corpus or {}).get("extract_unit_tokens") or [])
+        if not extract_units and n_extract_units:
+            per = max(1, input_tokens // max(1, n_extract_units))
+            extract_units = [per] * n_extract_units
         answer_in = n_questions * 800
         answer_out = n_questions * 64
         judge_in = n_questions * 400
@@ -77,16 +223,36 @@ def estimate(
             answer_calls = n_questions if llm else 0
             judge_calls = n_questions if llm else 0
             usd = 0.0
+            usd_batch = 0.0
+            token_total = 0
             if extract_calls:
-                usd += cost_usd(pricing, model, input_tokens, extract_out)
+                extract_usd = 0.0
+                extract_usd_batch = 0.0
+                billed_in = 0
+                billed_out = 0
+                units = extract_units or [input_tokens]
+                out_each = [int(unit * 0.35) for unit in units]
+                for unit, unit_out in zip(units, out_each):
+                    extract_usd += cost_usd(pricing, model, unit, unit_out)
+                    extract_usd_batch += cost_usd(pricing, model, unit, unit_out, batch=True)
+                    billed_in += unit
+                    billed_out += unit_out
+                usd += extract_usd
+                usd_batch += extract_usd_batch
+                token_total += billed_in + billed_out
             if answer_calls:
                 usd += cost_usd(pricing, model, answer_in, answer_out)
+                usd_batch += cost_usd(pricing, model, answer_in, answer_out, batch=True)
+                token_total += answer_in + answer_out
             if judge_calls:
-                usd += cost_usd(pricing, model, judge_in, judge_out)
+                # Judge stays a non-OpenAI family; count calls/tokens but do not bill Luna rates.
+                token_total += judge_in + judge_out
             ram_bytes = 0
             if track in {"0", "6"}:
                 edges = int(card.get("edges") or card.get("facts") or 0)
                 ram_bytes = edges * BYTES_PER_EDGE_MEASURED
+            else:
+                ram_bytes = max(input_tokens, 1) * 4
             wall = LAST_SMOKE_TRACK6_SECS
             if track == "6" and card.get("entities"):
                 wall *= max(1.0, card["entities"] / 400)
@@ -97,24 +263,55 @@ def estimate(
                 "extract_calls": extract_calls,
                 "answer_calls": answer_calls,
                 "judge_calls": judge_calls,
-                "input_tokens_estimate": input_tokens if extract_calls else 0,
+                "input_tokens_estimate": input_tokens,
+                "extract_output_tokens_estimate": extract_out if extract_calls else 0,
+                "answer_input_tokens_estimate": answer_in if answer_calls else 0,
+                "answer_output_tokens_estimate": answer_out if answer_calls else 0,
+                "judge_input_tokens_estimate": judge_in if judge_calls else 0,
+                "judge_output_tokens_estimate": judge_out if judge_calls else 0,
+                "token_total_estimate": token_total,
                 "usd_estimate": round(usd, 4),
+                "usd_batch_estimate": round(usd_batch, 4),
+                "judge_billed_usd": 0.0,
                 "ram_bytes_estimate": ram_bytes,
                 "wall_clock_secs_estimate": round(wall, 1),
+                "corpus_source": (corpus or {}).get("source") if corpus is not None else "caller",
+                "placeholder_tokens": used_placeholder,
                 "estimate": True,
             })
             total_usd += usd
+            total_usd_batch += usd_batch
+            total_extract += extract_calls
+            total_answer += answer_calls
+            total_judge += judge_calls
+            total_tokens += token_total
+            if backend == backends[0]:
+                total_ram += ram_bytes
     return {
         "kind": "phase3_estimate",
         "mode": mode,
         "model": model,
         "pricing": pricing_table_record(pricing),
         "skip_llm": skip_llm,
+        "tokenizer": "o200k_base",
         "rows": rows,
+        "corpora": corpora,
+        "total_extract_calls": total_extract,
+        "total_answer_calls": total_answer,
+        "total_judge_calls": total_judge,
+        "total_tokens_estimate": total_tokens,
+        "total_corpus_tokens": total_corpus_tokens,
+        "total_ram_bytes_estimate": total_ram,
         "total_usd_estimate": round(total_usd, 4),
+        "total_usd_batch_estimate": round(total_usd_batch, 4),
+        "longmemeval_session_dedup": (corpora.get("2") or {}).get("session_dedup"),
         "notes": [
-            "Token counts come from a local tiktoken pass (or whitespace fallback).",
-            "RAM uses bytes/edge from the last measured Kaggle 10M ingest metadata.",
+            "Token counts come from a local tiktoken o200k_base pass over downloaded or generated corpora.",
+            "Call counts and USD totals assume every listed backend is run.",
+            "Extract/answer USD uses openai:gpt-6-luna Standard rates; Batch is 50% of Standard.",
+            "Judge calls are counted but not billed at Luna rates; judge stays a non-OpenAI family.",
+            "Prompts above 272K input tokens use gpt-6-luna long-context multipliers.",
+            "RAM uses bytes/edge from the last measured Kaggle 10M ingest metadata, or 4 bytes per corpus token.",
             "Wall-clock is last smoke timing times a scale factor; labeled estimate.",
             "Re-verify pricing before any paid run.",
         ],

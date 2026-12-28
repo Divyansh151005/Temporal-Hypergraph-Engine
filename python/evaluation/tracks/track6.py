@@ -341,7 +341,7 @@ def run_track6(
                     "known_at_supported": False,
                 }
             elif backend == "falkor":
-                status, reason = _falkor_status()
+                payload = _falkor_run(world, queries, fact_vectors, qvecs, profile)
             elif backend == "lancedb":
                 status, reason = _lancedb_status()
             else:
@@ -436,29 +436,131 @@ def run_track6(
     return outputs
 
 
-def _falkor_status() -> tuple[str, str]:
-    import shutil
-    import subprocess
-    import sys
+def _falkor_python() -> Path | None:
+    root = Path(__file__).resolve().parents[3] / "benchmarks" / "envs" / "falkor"
+    for candidate in (root / ".venv" / "bin" / "python", root / ".venv" / "bin" / "python3"):
+        if candidate.exists():
+            return candidate
+    return None
 
-    py312 = shutil.which("python3.12")
-    if py312 is not None and "pyenv/shims" in py312:
-        py312 = None
-    if py312 is None:
-        try:
-            prefix = subprocess.run(["pyenv", "prefix", "3.12.11"], capture_output=True, text=True)
-            candidate = Path(prefix.stdout.strip()) / "bin" / "python" if prefix.returncode == 0 else None
-            if candidate is not None and candidate.exists():
-                py312 = str(candidate)
-        except OSError:
-            py312 = None
-    if py312 is None:
-        return "not_run", "Python 3.12 is not available; falkordblite requires >=3.12"
+
+def _falkor_status() -> tuple[str, str]:
+    import subprocess
+
+    python = _falkor_python()
+    if python is None:
+        return "not_run", "isolated Falkor env is missing; uv sync --project benchmarks/envs/falkor --python 3.12"
     worker = Path(__file__).resolve().parents[3] / "benchmarks" / "envs" / "falkor" / "worker.py"
-    proc = subprocess.run([py312, str(worker), "--self-test"], capture_output=True, text=True)
+    proc = subprocess.run([str(python), str(worker), "--self-test"], capture_output=True, text=True)
     if proc.returncode != 0:
         return "not_run", (proc.stderr or proc.stdout or "falkor self-test failed")[:400]
-    return "not_run", "Falkor env self-test passed but Track 6 Cypher scoring is isolated; run the worker explicitly"
+    return "ok", ""
+
+
+def _world_payload(world) -> dict[str, Any]:
+    return {
+        "names": list(world.names),
+        "kinds": list(world.kinds),
+        "facts": [
+            {
+                "id": fact.id,
+                "event_type": fact.event_type,
+                "participants": list(fact.participants),
+                "valid_from": fact.valid_from,
+                "valid_to": fact.valid_to,
+                "text": fact.text,
+            }
+            for fact in world.facts
+        ],
+    }
+
+
+def _falkor_rpc(proc, payload: dict[str, Any]) -> dict[str, Any]:
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write(json.dumps(payload) + "\n")
+    proc.stdin.flush()
+    line = proc.stdout.readline()
+    if not line:
+        err = proc.stderr.read() if proc.stderr is not None else ""
+        raise RuntimeError(f"falkor worker closed stdout: {err[:400]}")
+    return json.loads(line)
+
+
+def _falkor_run(world, queries, fact_vectors, qvecs, profile) -> dict[str, Any]:
+    import subprocess
+
+    status, reason = _falkor_status()
+    if status != "ok":
+        raise RuntimeError(reason)
+    python = _falkor_python()
+    worker = Path(__file__).resolve().parents[3] / "benchmarks" / "envs" / "falkor" / "worker.py"
+    proc = subprocess.Popen(
+        [str(python), str(worker), "--serve"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        ingest = _falkor_rpc(
+            proc,
+            {
+                "op": "ingest",
+                "world": _world_payload(world),
+                "fact_vectors": fact_vectors.astype(float).tolist(),
+                "top_k": profile["top_k"],
+            },
+        )
+        if ingest.get("status") != "ok":
+            raise RuntimeError(ingest.get("reason") or "falkor ingest failed")
+        query_payloads = []
+        for query, qvec in zip(queries, qvecs):
+            query_payloads.append((
+                {
+                    "id": query.id,
+                    "seeds": list(query.seeds),
+                    "as_of": query.as_of,
+                    "hops": query.hops,
+                    "event_types": list(query.event_types),
+                    "top_k": profile["top_k"],
+                },
+                qvec.astype(float).tolist(),
+                query,
+            ))
+        warmup = []
+        while len(warmup) < WARMUP_QUERIES and query_payloads:
+            warmup.extend(query_payloads)
+        for spec, qvec, _query in warmup[:WARMUP_QUERIES]:
+            _falkor_rpc(proc, {"op": "query", "query": spec, "qvec": qvec})
+        per_query, latencies, e2e = [], [], []
+        retrieved_by_id: dict[str, list[int]] = {}
+        for spec, qvec, query in query_payloads:
+            started = time.perf_counter_ns()
+            result = _falkor_rpc(proc, {"op": "query", "query": spec, "qvec": qvec})
+            e2e_ns = time.perf_counter_ns() - started
+            if result.get("status") != "ok":
+                raise RuntimeError(result.get("reason") or "falkor query failed")
+            retrieved = [int(i) for i in result["retrieved"]]
+            scores = _recall_f1(retrieved, query.gold)
+            latencies.append(int(result["latency_ns"]))
+            e2e.append(e2e_ns)
+            retrieved_by_id[query.id] = retrieved
+            per_query.append(_query_row(world, query, retrieved, scores, int(result["latency_ns"])))
+        _falkor_rpc(proc, {"op": "close"})
+        return {
+            "ingest_secs": float(ingest["ingest_secs"]),
+            "reopen_secs": 0.0,
+            "latencies": latencies,
+            "e2e": e2e,
+            "per_query": per_query,
+            "retrieved_by_id": retrieved_by_id,
+            "stats": None,
+            "known_at_supported": False,
+        }
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
 
 
 def _lancedb_status() -> tuple[str, str]:

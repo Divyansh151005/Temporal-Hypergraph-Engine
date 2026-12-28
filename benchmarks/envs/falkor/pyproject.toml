@@ -2,4 +2,4 @@
 name = "thg-phase3-falkor"
 version = "0.0.0"
 requires-python = ">=3.12"
-dependencies = ["falkordblite"]
+dependencies = ["falkordblite==0.14.0"]

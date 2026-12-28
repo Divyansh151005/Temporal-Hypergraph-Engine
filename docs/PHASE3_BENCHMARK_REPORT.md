@@ -1,6 +1,6 @@
 # Phase 3 Benchmark Report
 
-Generated 2026-12-28T05:01:12+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/smoke`.
+Generated 2026-12-28T05:34:51+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/report_src`.
 Every number below is read from measured result JSON. Missing backends are omitted or marked `not_run`.
 
 | Track | Backend | Status | Oracle | Storage-layer | known_at | subsecond known_at | Metric |
@@ -23,13 +23,12 @@ Every number below is read from measured result JSON. Missing backends are omitt
 | 6 | bm25_dense | ok | True | True | False | False | F1 0.035 [0.027, 0.044]; Jaccard vs networkx_temporal 0.076 [0.064, 0.091] |
 | 6 | faiss | ok | True | True | False | False | F1 0.035 [0.027, 0.044]; Jaccard vs networkx_temporal 0.076 [0.064, 0.091] |
 | 6 | faiss_hnsw | ok | True | True | False | False | F1 0.030 [0.023, 0.039]; Jaccard vs networkx_temporal 0.075 [0.063, 0.089] |
-| 6 | falkor | not_run | True | True | False | False | not_run: storage-layer oracle-seed Track 6; not a Tracks 1-5 headline; {"status": "not_ru |
-| 6 | lancedb | not_run | True | True | False | False | not_run: storage-layer oracle-seed Track 6; not a Tracks 1-5 headline; LanceDB import fai |
+| 6 | falkor | ok | True | True | False | False | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 1.000 [1.000, 1.000] |
 | 6 | networkx | ok | True | True | False | False | F1 0.127 [0.113, 0.139]; Jaccard vs networkx_temporal 0.211 [0.198, 0.225] |
 | 6 | networkx_temporal | ok | True | True | False | False | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 1.000 [1.000, 1.000] |
 | 6 | thg_grpc_tcp | ok | True | True | True | True | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 0.992 [0.988, 0.995] |
 | 6 | thg_grpc_uds | ok | True | True | True | True | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 0.992 [0.988, 0.995] |
-| 6 | thg_pyo3 | ok | True | True | True | False | F1 0.188 [0.173, 0.204]; Jaccard vs networkx_temporal 0.987 [0.983, 0.992] |
+| 6 | thg_pyo3 | ok | True | True | True | False | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 0.992 [0.988, 0.995] |
 
 ## Track 5 bitemporal table
 
@@ -43,25 +42,27 @@ Every number below is read from measured result JSON. Missing backends are omitt
 
 | Backend | F1 | Recall | Stale | p50 ms | p95 ms | p99 ms | max ms | Jaccard vs networkx_temporal |
 |---|---|---|---|---|---|---|---|---|
-| bm25_dense | 0.035 [0.027, 0.044] | 0.140 [0.109, 0.178] | 0.510 [0.488, 0.529] | 0.182 | 0.293 | 0.932 | 2.602 | 0.076 [0.064, 0.091] |
-| faiss | 0.035 [0.027, 0.044] | 0.140 [0.109, 0.178] | 0.510 [0.488, 0.529] | 0.059 | 0.103 | 0.120 | 0.160 | 0.076 [0.064, 0.091] |
-| faiss_hnsw | 0.030 [0.023, 0.039] | 0.120 [0.091, 0.154] | 0.513 [0.491, 0.532] | 0.057 | 0.072 | 0.079 | 0.080 | 0.075 [0.063, 0.089] |
-| networkx | 0.127 [0.113, 0.139] | 0.552 [0.492, 0.607] | 0.525 [0.508, 0.542] | 0.362 | 2.224 | 2.906 | 3.371 | 0.211 [0.198, 0.225] |
-| networkx_temporal | 0.187 [0.172, 0.203] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 0.258 | 1.780 | 2.396 | 2.455 | 1.000 [1.000, 1.000] |
-| thg_grpc_tcp | 0.187 [0.172, 0.203] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 0.227 | 0.381 | 0.400 | 0.443 | 0.992 [0.988, 0.995] |
-| thg_grpc_uds | 0.187 [0.172, 0.203] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 0.231 | 0.635 | 1.071 | 1.281 | 0.992 [0.988, 0.995] |
-| thg_pyo3 | 0.188 [0.173, 0.204] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 0.066 | 0.326 | 0.429 | 1.083 | 0.987 [0.983, 0.992] |
+| bm25_dense | 0.035 [0.027, 0.044] | 0.140 [0.109, 0.178] | 0.510 [0.488, 0.529] | 0.185 | 0.555 | 1.119 | 2.238 | 0.076 [0.064, 0.091] |
+| faiss | 0.035 [0.027, 0.044] | 0.140 [0.109, 0.178] | 0.510 [0.488, 0.529] | 0.091 | 0.111 | 0.127 | 0.205 | 0.076 [0.064, 0.091] |
+| faiss_hnsw | 0.030 [0.023, 0.039] | 0.120 [0.091, 0.154] | 0.513 [0.491, 0.532] | 0.059 | 0.085 | 0.124 | 0.173 | 0.075 [0.063, 0.089] |
+| falkor | 0.187 [0.172, 0.203] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 2.430 | 19.996 | 22.644 | 23.492 | 1.000 [1.000, 1.000] |
+| networkx | 0.127 [0.113, 0.139] | 0.552 [0.492, 0.607] | 0.525 [0.508, 0.542] | 0.357 | 2.654 | 3.918 | 5.169 | 0.211 [0.198, 0.225] |
+| networkx_temporal | 0.187 [0.172, 0.203] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 0.232 | 2.082 | 3.137 | 4.615 | 1.000 [1.000, 1.000] |
+| thg_grpc_tcp | 0.187 [0.172, 0.203] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 0.229 | 0.388 | 0.463 | 0.574 | 0.992 [0.988, 0.995] |
+| thg_grpc_uds | 0.187 [0.172, 0.203] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 0.196 | 0.356 | 0.428 | 0.630 | 0.992 [0.988, 0.995] |
+| thg_pyo3 | 0.187 [0.172, 0.203] | 0.748 [0.694, 0.796] | 0.000 [0.000, 0.000] | 0.107 | 0.470 | 1.138 | 2.896 | 0.992 [0.988, 0.995] |
 
 ## Latency CDFs (Track 6)
 
-- `bm25_dense`: p50 0.182 ms, p90 0.218 ms, p95 0.293 ms, p99 0.932 ms, p99.9 2.602 ms, max 2.602 ms
-- `faiss`: p50 0.059 ms, p90 0.092 ms, p95 0.103 ms, p99 0.120 ms, p99.9 0.160 ms, max 0.160 ms
-- `faiss_hnsw`: p50 0.057 ms, p90 0.068 ms, p95 0.072 ms, p99 0.079 ms, p99.9 0.080 ms, max 0.080 ms
-- `networkx`: p50 0.362 ms, p90 1.967 ms, p95 2.224 ms, p99 2.906 ms, p99.9 3.371 ms, max 3.371 ms
-- `networkx_temporal`: p50 0.258 ms, p90 1.488 ms, p95 1.780 ms, p99 2.396 ms, p99.9 2.455 ms, max 2.455 ms
-- `thg_grpc_tcp`: p50 0.227 ms, p90 0.372 ms, p95 0.381 ms, p99 0.400 ms, p99.9 0.443 ms, max 0.443 ms
-- `thg_grpc_uds`: p50 0.231 ms, p90 0.422 ms, p95 0.635 ms, p99 1.071 ms, p99.9 1.281 ms, max 1.281 ms
-- `thg_pyo3`: p50 0.066 ms, p90 0.266 ms, p95 0.326 ms, p99 0.429 ms, p99.9 1.083 ms, max 1.083 ms
+- `bm25_dense`: p50 0.185 ms, p90 0.250 ms, p95 0.555 ms, p99 1.119 ms, p99.9 2.238 ms, max 2.238 ms
+- `faiss`: p50 0.091 ms, p90 0.103 ms, p95 0.111 ms, p99 0.127 ms, p99.9 0.205 ms, max 0.205 ms
+- `faiss_hnsw`: p50 0.059 ms, p90 0.077 ms, p95 0.085 ms, p99 0.124 ms, p99.9 0.173 ms, max 0.173 ms
+- `falkor`: p50 2.430 ms, p90 14.671 ms, p95 19.996 ms, p99 22.644 ms, p99.9 23.492 ms, max 23.492 ms
+- `networkx`: p50 0.357 ms, p90 2.197 ms, p95 2.654 ms, p99 3.918 ms, p99.9 5.169 ms, max 5.169 ms
+- `networkx_temporal`: p50 0.232 ms, p90 1.553 ms, p95 2.082 ms, p99 3.137 ms, p99.9 4.615 ms, max 4.615 ms
+- `thg_grpc_tcp`: p50 0.229 ms, p90 0.372 ms, p95 0.388 ms, p99 0.463 ms, p99.9 0.574 ms, max 0.574 ms
+- `thg_grpc_uds`: p50 0.196 ms, p90 0.347 ms, p95 0.356 ms, p99 0.428 ms, p99.9 0.630 ms, max 0.630 ms
+- `thg_pyo3`: p50 0.107 ms, p90 0.381 ms, p95 0.470 ms, p99 1.138 ms, p99.9 2.896 ms, max 2.896 ms
 
 ## Notes
 

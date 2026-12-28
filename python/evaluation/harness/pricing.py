@@ -16,14 +16,37 @@ def load_pricing(path: Path | None = None) -> dict[str, Any]:
     return data
 
 
-def cost_usd(pricing: dict[str, Any], model: str, prompt_tokens: int, completion_tokens: int) -> float:
+def cost_usd(
+    pricing: dict[str, Any],
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    *,
+    batch: bool = False,
+    cached_prompt_tokens: int = 0,
+) -> float:
     row = (pricing.get("models") or {}).get(model)
     if not row:
         return 0.0
-    return (
-        prompt_tokens * float(row["input_per_million"]) / 1_000_000
-        + completion_tokens * float(row["output_per_million"]) / 1_000_000
+    threshold = int(row.get("long_context_threshold_tokens") or 0)
+    long_context = bool(threshold and prompt_tokens > threshold)
+    input_rate = float(row["input_per_million"])
+    output_rate = float(row["output_per_million"])
+    cached_rate = float(row.get("cached_input_per_million") or input_rate)
+    if long_context:
+        input_rate *= float(row.get("long_input_multiplier") or 1.0)
+        output_rate *= float(row.get("long_output_multiplier") or 1.0)
+        cached_rate *= float(row.get("long_input_multiplier") or 1.0)
+    cached = max(0, min(int(cached_prompt_tokens), int(prompt_tokens)))
+    uncached = int(prompt_tokens) - cached
+    usd = (
+        uncached * input_rate / 1_000_000
+        + cached * cached_rate / 1_000_000
+        + completion_tokens * output_rate / 1_000_000
     )
+    if batch:
+        usd *= float(row.get("batch_multiplier") or 1.0)
+    return usd
 
 
 def pricing_table_record(pricing: dict[str, Any] | None = None) -> dict[str, Any]:

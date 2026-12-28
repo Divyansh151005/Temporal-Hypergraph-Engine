@@ -69,7 +69,7 @@ GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODELS: dict[Provider, str] = {
     "xai": "grok-4.7",
     "groq": "qwen/qwen3.8-27b",
-    "openai": "gpt-4o-mini",
+    "openai": "gpt-6-luna",
 }
 DEFAULT_MODEL = DEFAULT_MODELS["openai"]
 ROLE_ENV: dict[Role, str] = {
@@ -365,6 +365,9 @@ class LLM:
             kwargs["temperature"] = temperature
             if seed is not None:
                 kwargs["seed"] = seed
+        if backend.config.model == "gpt-6-luna" and self.role in {"extract", "answer"}:
+            # Chat Completions structured output on gpt-6-luna requires reasoning_effort=none.
+            kwargs["reasoning_effort"] = "none"
         if backend.schema_mode:
             kwargs["response_format"] = {
                 "type": "json_schema",

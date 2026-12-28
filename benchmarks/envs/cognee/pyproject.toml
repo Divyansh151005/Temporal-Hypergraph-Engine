@@ -2,4 +2,4 @@
 name = "thg-phase3-cognee"
 version = "0.0.0"
 requires-python = ">=3.11"
-dependencies = ["cognee>=1.6,<1.7"]
+dependencies = ["cognee==1.6.19"]
