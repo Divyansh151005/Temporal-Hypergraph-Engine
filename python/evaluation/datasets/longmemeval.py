@@ -85,14 +85,20 @@ def session_hash(session: Any) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def _token_count(texts: list[str]) -> int:
-    try:
-        import tiktoken
+def session_texts(session: Any) -> list[str]:
+    return [content for _role, content in _session_turns(session) if content]
 
-        enc = tiktoken.get_encoding("o200k_base")
-        return sum(len(enc.encode(t, disallowed_special=())) for t in texts)
-    except Exception:
-        return sum(max(1, len(t.split())) for t in texts)
+
+def session_payload(session: Any) -> str:
+    """Canonical extract payload: JSON sequence of (role, content) turns."""
+    return json.dumps(_session_turns(session), ensure_ascii=False, separators=(",", ":"))
+
+
+def _token_count(texts: list[str]) -> int:
+    import tiktoken
+
+    enc = tiktoken.get_encoding("o200k_base")
+    return sum(len(enc.encode(t, disallowed_special=())) for t in texts)
 
 
 def session_dedup_stats(path: Path) -> dict[str, Any]:

@@ -4,7 +4,7 @@
   "currency": "USD",
   "source_url": "https://developers.openai.com/api/docs/models/gpt-6-luna",
   "retrieved_at": "2026-12-28",
-  "notes": "Planning table only. Re-verify every rate before a paid run. Model ids are config, not code constants. openai:gpt-4o-mini leaves the OpenAI API on 2027-01-14; Phase 3 extract/answer estimates use openai:gpt-6-luna. Judge stays a non-OpenAI family (groq/xai per DEFAULT_CHAINS) and is not billed at Luna rates. gpt-6-luna Batch API is 50% of Standard. Prompts above 272K input tokens use 2x input and 1.5x output for the full request. reasoning_effort=none is required on Chat Completions extract/answer calls so default medium reasoning does not multiply cost.",
+  "notes": "Planning table only. Re-verify every rate before a paid run. Model ids are config, not code constants. openai:gpt-4o-mini leaves the OpenAI API on 2027-01-14; Phase 3 extract/answer estimates use openai:gpt-6-luna. Judge estimates use anthropic:claude-haiku-5-5. Live JUDGE_LLM may stay groq:qwen/qwen3.8-27b or a local vLLM openai:... endpoint if fewer API keys are preferred. gpt-6-luna Batch API is 50% of Standard. Prompts above 272K input tokens use 2x input and 1.5x output for the full request. Haiku 5.5 prompts above 100K use $0.50/$2.50. reasoning_effort=none is required on Chat Completions extract/answer calls so default medium reasoning does not multiply cost.",
   "models": {
     "openai:gpt-6-luna": {
       "input_per_million": 0.10,
@@ -15,6 +15,16 @@
       "long_output_multiplier": 1.5,
       "batch_multiplier": 0.5,
       "source_url": "https://developers.openai.com/api/docs/models/gpt-6-luna"
+    },
+    "anthropic:claude-haiku-5-5": {
+      "input_per_million": 0.10,
+      "output_per_million": 0.50,
+      "cached_input_per_million": 0.01,
+      "long_context_threshold_tokens": 100000,
+      "long_input_multiplier": 5.0,
+      "long_output_multiplier": 5.0,
+      "batch_multiplier": 0.5,
+      "source_url": "https://platform.claude.com/docs/en/models/haiku-5-5/overview"
     },
     "openai:gpt-4o-mini": {
       "input_per_million": 0.15,

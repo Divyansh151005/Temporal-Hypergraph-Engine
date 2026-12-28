@@ -58,6 +58,15 @@ def main() -> int:
         )
         write_estimate(estimate_path, payload)
         print(json.dumps(payload, indent=2))
+        print("breakdown: track role backends calls input_tokens output_tokens gt_272k usd usd_batch")
+        for track, roles in (payload.get("breakdown") or {}).items():
+            for role, row in roles.items():
+                print(
+                    f"  {track} {role} backends={row.get('backend_count')} "
+                    f"calls={row.get('calls')} input_tokens={row.get('input_tokens')} "
+                    f"output_tokens={row.get('output_tokens')} gt_272k={row.get('gt_272k')} "
+                    f"usd={row.get('usd')} usd_batch={row.get('usd_batch')}"
+                )
         print(
             "totals: "
             f"extract_calls={payload.get('total_extract_calls')} "

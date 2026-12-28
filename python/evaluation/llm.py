@@ -82,6 +82,8 @@ DEFAULT_CHAINS: dict[Role, str] = {
     "generator": "xai:grok-4.7,groq:qwen/qwen3.8-27b",
     "extract": "xai:grok-4.7,groq:qwen/qwen3.8-27b",
     "answer": "groq:qwen/qwen3.8-27b,xai:grok-4.7",
+    # Estimate bills anthropic:claude-haiku-5-5. Live runs keep Groq, with xAI fallback.
+    # JUDGE_LLM=openai:<local-model> plus LLM_BASE_URL uses a local vLLM server.
     "judge": "groq:qwen/qwen3.8-27b,xai:grok-4.7",
 }
 
@@ -189,6 +191,27 @@ def parse_chain(spec: str) -> list[tuple[Provider, str]]:
     if not entries:
         raise ValueError(f"empty LLM chain spec {spec!r}")
     return entries
+
+
+def _extract_input_hash(user: str) -> str:
+    """Key extract cache entries on session (role, content) turns when the payload is a session."""
+    try:
+        parsed = json.loads(user)
+    except json.JSONDecodeError:
+        return hashlib.sha256(user.encode()).hexdigest()
+    turns: list[tuple[str, str]] = []
+    rows = parsed if isinstance(parsed, list) else parsed.get("turns") if isinstance(parsed, dict) else None
+    if not isinstance(rows, list):
+        return hashlib.sha256(user.encode()).hexdigest()
+    for turn in rows:
+        if isinstance(turn, dict):
+            turns.append((str(turn.get("role") or ""), str(turn.get("content") or turn.get("text") or "")))
+        elif isinstance(turn, (list, tuple)) and len(turn) >= 2:
+            turns.append((str(turn[0]), str(turn[1])))
+        else:
+            return hashlib.sha256(user.encode()).hexdigest()
+    payload = json.dumps(turns, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _cache_dir_from_env() -> Path | None:
@@ -329,7 +352,7 @@ class LLM:
             base_url=config.base_url,
             role=self.role,
             prompt_hash=hash_prompt(system, payload.get("schema")),
-            input_hash=hashlib.sha256(user.encode()).hexdigest(),
+            input_hash=_extract_input_hash(user) if self.role == "extract" else hashlib.sha256(user.encode()).hexdigest(),
             temperature=float(payload.get("temperature") or 0.0),
             seed=payload.get("seed"),
         )

@@ -8,10 +8,13 @@ from pathlib import Path
 from hypergraph_evaluation.datasets.longmemeval import (
     load_longmemeval,
     session_dedup_stats,
+    session_payload,
     stratified_sample,
 )
-from hypergraph_evaluation.harness.estimator import collect_track_corpus, estimate
+from hypergraph_evaluation.extract.pipeline import extract_session, reset_session_extract_cache
+from hypergraph_evaluation.harness.estimator import collect_track_corpus, estimate, extract_units_from_items
 from hypergraph_evaluation.harness.pricing import cost_usd, load_pricing
+from hypergraph_evaluation.llm import _extract_input_hash
 
 import pytest
 
@@ -94,7 +97,17 @@ def test_luna_cost_applies_long_context_and_batch():
     assert batch == pytest.approx(short * 0.5)
 
 
-def test_estimate_uses_luna_and_does_not_bill_judge():
+def test_haiku_cost_applies_100k_threshold_and_batch():
+    pricing = load_pricing()
+    short = cost_usd(pricing, "anthropic:claude-haiku-5-5", 1000, 100)
+    long = cost_usd(pricing, "anthropic:claude-haiku-5-5", 100001, 100)
+    batch = cost_usd(pricing, "anthropic:claude-haiku-5-5", 1000, 100, batch=True)
+    assert short == pytest.approx((1000 * 0.10 + 100 * 0.50) / 1_000_000)
+    assert long == pytest.approx((100001 * 0.50 + 100 * 2.50) / 1_000_000)
+    assert batch == pytest.approx(short * 0.5)
+
+
+def test_estimate_uses_luna_and_bills_haiku_judge():
     payload = estimate(
         tracks=["5"],
         backends=["thg_pyo3"],
@@ -103,8 +116,88 @@ def test_estimate_uses_luna_and_does_not_bill_judge():
     )
     row = payload["rows"][0]
     assert payload["model"] == "openai:gpt-6-luna"
+    assert payload["judge_model"] == "anthropic:claude-haiku-5-5"
     assert row["judge_calls"] > 0
-    assert row["judge_billed_usd"] == 0.0
+    expected_judge = (
+        row["judge_calls"] * (400 * 0.10 + 16 * 0.50) / 1_000_000
+    )
+    assert row["judge_billed_usd"] == pytest.approx(expected_judge)
     assert row["usd_batch_estimate"] == round(row["usd_estimate"] * 0.5, 4) or row["usd_batch_estimate"] <= row["usd_estimate"]
     corpus = collect_track_corpus("5", "smoke")
     assert corpus["n_questions"] == row["answer_calls"]
+    assert "breakdown" in payload
+    assert payload["breakdown"]["5"]["extract"]["usd"] == pytest.approx(row["extract_usd"], abs=1e-4)
+
+
+def test_extract_cost_on_one_million_luna_tokens():
+    units = [250_000, 250_000, 250_000, 250_000]
+    payload = estimate(
+        tracks=["5"],
+        backends=["thg_pyo3", "hybrid_rag"],
+        mode="smoke",
+        model="openai:gpt-6-luna",
+        texts=["synthetic"],
+        extract_unit_tokens=units,
+        n_questions=2,
+    )
+    extractor = next(row for row in payload["rows"] if row["backend"] == "thg_pyo3")
+    answerer = next(row for row in payload["rows"] if row["backend"] == "hybrid_rag")
+    extract_usd = (1_000_000 * 0.10 + 350_000 * 0.50) / 1_000_000
+    answer_usd = 2 * (800 * 0.10 + 64 * 0.50) / 1_000_000
+    judge_usd = 2 * (400 * 0.10 + 16 * 0.50) / 1_000_000
+    assert extract_usd == pytest.approx(0.275)
+    assert extractor["extract_usd"] == pytest.approx(0.275)
+    assert extractor["extract_input_tokens_estimate"] == 1_000_000
+    assert extractor["extract_output_tokens_estimate"] == 350_000
+    assert extractor["extract_gt_272k"] == 0
+    assert extractor["answer_input_tokens_estimate"] == 1600
+    assert extractor["judge_input_tokens_estimate"] == 800
+    assert extractor["usd_estimate"] == pytest.approx(extract_usd + answer_usd + judge_usd, abs=5e-5)
+    assert answerer["extract_calls"] == 0
+    assert answerer["usd_estimate"] == pytest.approx(answer_usd + judge_usd, abs=5e-5)
+
+
+def test_extract_cost_scales_with_unique_corpus_not_questions():
+    shared = "alpha " * 200
+    one_conv = [
+        {"id": "q1", "conversation_id": "c1", "turns": [{"text": shared}]},
+        {"id": "q2", "conversation_id": "c1", "turns": [{"text": shared}]},
+    ]
+    two_conv = one_conv + [
+        {"id": "q3", "conversation_id": "c2", "turns": [{"text": shared}]},
+        {"id": "q4", "conversation_id": "c2", "turns": [{"text": shared}]},
+    ]
+    units_one = extract_units_from_items("1", one_conv)
+    units_more_q = extract_units_from_items("1", one_conv + [
+        {"id": "q5", "conversation_id": "c1", "turns": [{"text": shared}]},
+    ])
+    units_two = extract_units_from_items("1", two_conv)
+    assert len(units_one) == 1
+    assert units_more_q == units_one
+    assert sum(units_two) == pytest.approx(sum(units_one) * 2, abs=2)
+
+    def extract_usd(units: list[int]) -> float:
+        payload = estimate(
+            tracks=["1"],
+            backends=["thg_pyo3"],
+            mode="smoke",
+            model="openai:gpt-6-luna",
+            texts=["x"],
+            extract_unit_tokens=units,
+            n_questions=0,
+        )
+        return payload["rows"][0]["extract_usd"]
+
+    assert extract_usd(units_more_q) == pytest.approx(extract_usd(units_one))
+    assert extract_usd(units_two) == pytest.approx(extract_usd(units_one) * 2, rel=1e-3)
+
+
+def test_session_extract_cache_reuses_role_content_hash():
+    reset_session_extract_cache()
+    session = [{"role": "user", "content": "Ada works at Globex."}]
+    first = extract_session(session, session_id="s1")
+    second = extract_session(session, session_id="s2")
+    assert first == second
+    assert _extract_input_hash(session_payload(session)) == _extract_input_hash(
+        json.dumps(session, ensure_ascii=False)
+    )

@@ -11,6 +11,10 @@ from collections import defaultdict
 from typing import Any
 
 from hypergraph_evaluation.adapters.base import Turn
+from hypergraph_evaluation.datasets.longmemeval import session_hash, session_payload
+
+# Process-wide extract cache: repeated LongMemEval-S sessions hash to the same (role, content) key.
+_SESSION_EXTRACT_CACHE: dict[str, list[dict[str, Any]]] = {}
 
 _WORD = re.compile(r"[A-Z][A-Za-z0-9]+(?:\s+[A-Z][A-Za-z0-9]+)+")
 _SINGLE = re.compile(r"\b[A-Z][A-Za-z0-9]+\b")
@@ -65,6 +69,76 @@ def heuristic_extract(turns: list[Turn], aliases: AliasTable | None = None) -> l
             "session_id": turn.session_id,
             "aliases": surface,
         })
+    return facts
+
+
+def reset_session_extract_cache() -> None:
+    _SESSION_EXTRACT_CACHE.clear()
+
+
+def session_extract_cache_key(session: Any) -> str:
+    return session_hash(session)
+
+
+def turns_from_session(session: Any, *, session_id: str = "session") -> list[Turn]:
+    turns: list[Turn] = []
+    rows = session if isinstance(session, (list, tuple)) else [session]
+    for i, raw in enumerate(rows):
+        if isinstance(raw, dict):
+            turns.append(Turn(
+                session_id=str(raw.get("session_id") or session_id),
+                turn_id=str(raw.get("turn_id") or f"{session_id}-{i}"),
+                role=str(raw.get("role") or "user"),
+                speaker=str(raw.get("speaker") or ""),
+                text=str(raw.get("text") or raw.get("content") or ""),
+                timestamp=int(raw.get("timestamp") or i),
+                metadata={},
+            ))
+        elif isinstance(raw, (list, tuple)) and len(raw) >= 2:
+            turns.append(Turn(session_id, f"{session_id}-{i}", str(raw[0]), "", str(raw[1]), i, {}))
+        else:
+            turns.append(Turn(session_id, f"{session_id}-{i}", "user", "", str(raw), i, {}))
+    return turns
+
+
+def extract_session(
+    session: Any,
+    *,
+    session_id: str = "session",
+    aliases: AliasTable | None = None,
+    llm: Any | None = None,
+) -> list[dict[str, Any]]:
+    """Extract one session once. Cache key is the (role, content) session hash."""
+    key = session_extract_cache_key(session)
+    cached = _SESSION_EXTRACT_CACHE.get(key)
+    if cached is not None:
+        return [dict(row) for row in cached]
+    turns = turns_from_session(session, session_id=session_id)
+    if llm is None:
+        facts = heuristic_extract(turns, aliases)
+    else:
+        raw = llm.complete_json(
+            "Extract temporal facts from this session.",
+            session_payload(session),
+            "extraction",
+        )
+        facts = list(raw.get("hyperedges") or raw.get("facts") or [])
+        if not facts:
+            facts = heuristic_extract(turns, aliases)
+    _SESSION_EXTRACT_CACHE[key] = [dict(row) for row in facts]
+    return facts
+
+
+def extract_sessions(sessions: list[Any], *, aliases: AliasTable | None = None, llm: Any | None = None) -> list[dict[str, Any]]:
+    facts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, session in enumerate(sessions):
+        key = session_extract_cache_key(session)
+        extracted = extract_session(session, session_id=f"session-{i}", aliases=aliases, llm=llm)
+        if key in seen:
+            continue
+        seen.add(key)
+        facts.extend(extracted)
     return facts
 
 

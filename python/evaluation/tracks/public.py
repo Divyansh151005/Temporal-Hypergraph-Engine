@@ -13,9 +13,9 @@ from hypergraph_evaluation.adapters.thg import ThgAdapter
 from hypergraph_evaluation.cache import LEDGER
 from hypergraph_evaluation.datasets.beam import load_beam
 from hypergraph_evaluation.datasets.locomo import load_locomo
-from hypergraph_evaluation.datasets.longmemeval import load_longmemeval
+from hypergraph_evaluation.datasets.longmemeval import load_longmemeval, session_hash
 from hypergraph_evaluation.datasets.mabench import load_mabench
-from hypergraph_evaluation.extract.pipeline import heuristic_extract
+from hypergraph_evaluation.extract.pipeline import extract_session, turns_from_session
 from hypergraph_evaluation.harness.fingerprint import capture_fingerprint
 from hypergraph_evaluation.harness.pricing import pricing_table_record
 from hypergraph_evaluation.harness.schema import config_sha256, empty_result, validate_result
@@ -40,6 +40,25 @@ def _dataset_path(track: str) -> Path | None:
         if path.exists():
             return path
     return None
+
+
+def _item_sessions(item: dict[str, Any]) -> list[Any]:
+    haystack = item.get("haystack_sessions") or item.get("sessions")
+    if haystack:
+        return list(haystack)
+    turns = item.get("turns") or []
+    if turns:
+        grouped: dict[str, list[Any]] = {}
+        for raw in turns:
+            sid = str(raw.get("session_id") or "session") if isinstance(raw, dict) else "session"
+            grouped.setdefault(sid, []).append(raw)
+        return list(grouped.values())
+    context = item.get("context")
+    if context:
+        if isinstance(context, list):
+            return [context]
+        return [[{"role": "user", "content": str(context)}]]
+    return []
 
 
 def _adapter(name: str):
@@ -84,27 +103,21 @@ def run_public_track(*, track: str, mode: str, backends: list[str], run_dir: Pat
         try:
             adapter = _adapter(backend)
             adapter.reset(run_id=run_id, storage_dir=run_dir / "stores" / f"t{track}_{backend}")
-            ingested = set()
+            extracted_sessions: set[str] = set()
             for item in items:
-                turns_raw = item.get("turns") or []
                 conv = item.get("conversation_id") or item.get("chat_id") or item["id"]
-                if conv not in ingested and turns_raw:
-                    turns = []
-                    for i, raw in enumerate(turns_raw):
-                        if isinstance(raw, dict):
-                            turns.append(Turn(
-                                session_id=str(raw.get("session_id") or conv),
-                                turn_id=str(raw.get("turn_id") or f"{conv}-{i}"),
-                                role=str(raw.get("role") or "user"),
-                                speaker=str(raw.get("speaker") or ""),
-                                text=str(raw.get("text") or raw.get("content") or ""),
-                                timestamp=int(raw.get("timestamp") or i),
-                                metadata={},
-                            ))
-                        else:
-                            turns.append(Turn(str(conv), f"{conv}-{i}", "user", "", str(raw), i, {}))
+                pending_turns: list[Turn] = []
+                pending_facts: list[dict[str, Any]] = []
+                for session in _item_sessions(item):
+                    key = session_hash(session)
+                    if key in extracted_sessions:
+                        continue
+                    extracted_sessions.add(key)
+                    pending_facts.extend(extract_session(session, session_id=str(conv)))
+                    pending_turns.extend(turns_from_session(session, session_id=str(conv)))
+                if pending_turns or pending_facts:
                     if isinstance(adapter, ThgAdapter):
-                        for fact in heuristic_extract(turns):
+                        for fact in pending_facts:
                             adapter.ingest_fact(
                                 event_type=fact["event_type"],
                                 participants=fact["participants"],
@@ -115,8 +128,7 @@ def run_public_track(*, track: str, mode: str, backends: list[str], run_dir: Pat
                             )
                         adapter.commit_ingest()
                     else:
-                        adapter.ingest_batch(turns)
-                    ingested.add(conv)
+                        adapter.ingest_batch(pending_turns)
                 result = adapter.search(item.get("question") or "", top_k=8)
                 context = " ".join(h.text for h in result.contexts)
                 pred = context[:240] if context else "UNKNOWN"
