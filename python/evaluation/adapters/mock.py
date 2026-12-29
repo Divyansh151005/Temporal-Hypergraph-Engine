@@ -36,7 +36,9 @@ class MockBackend(MemoryBackendAdapter):
         as_of: int | None = None,
         known_at: int | None = None,
         top_k: int = 10,
+        session_id: str | None = None,
     ) -> SearchResult:
+        del session_id
         start = time.perf_counter_ns()
         hits = []
         q = query.lower()

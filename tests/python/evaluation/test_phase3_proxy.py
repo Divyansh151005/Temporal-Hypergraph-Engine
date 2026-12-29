@@ -180,6 +180,19 @@ def test_chat_enforces_luna_none_reasoning_and_meters(proxy_stack):
     assert len(upstream.calls) == 1
 
 
+def test_chat_rewrites_max_tokens_for_luna(proxy_stack):
+    proxy, upstream = proxy_stack
+    status, _ = _post(proxy.base_url + "/chat/completions", {
+        "model": "gpt-6-luna",
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 128,
+    })
+    assert status == 200
+    forwarded = upstream.calls[0]["payload"]
+    assert forwarded["max_completion_tokens"] == 128
+    assert "max_tokens" not in forwarded
+
+
 def test_embeddings_return_384d_without_upstream(proxy_stack):
     proxy, upstream = proxy_stack
     status, body = _post(proxy.base_url + "/embeddings", {

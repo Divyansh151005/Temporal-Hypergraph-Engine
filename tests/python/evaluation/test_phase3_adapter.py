@@ -23,6 +23,30 @@ def test_mock_batch_ingest(tmp_path: Path):
     assert len(hits.contexts) == 2
 
 
+def test_subprocess_drains_worker_stderr(tmp_path: Path):
+    worker = tmp_path / "noisy_worker.py"
+    worker.write_text(
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    sys.stderr.write('x' * 200000)\n"
+        "    sys.stderr.flush()\n"
+        "    req = json.loads(line)\n"
+        "    print(json.dumps({'status': 'ok', 'op': req.get('op')}), flush=True)\n"
+        "    if req.get('op') == 'close':\n"
+        "        break\n"
+    )
+    backend = SubprocessBackend(name="noisy", worker=worker)
+    backend.reset(run_id="t", storage_dir=tmp_path / "store")
+    backend.close()
+
+
+def test_subprocess_search_accepts_track5_session_id():
+    import inspect
+
+    params = inspect.signature(SubprocessBackend.search).parameters
+    assert "session_id" in params
+
+
 def test_subprocess_self_test_without_competitor_install(tmp_path: Path):
     worker = Path(__file__).resolve().parents[3] / "benchmarks" / "envs" / "graphiti" / "worker.py"
     backend = SubprocessBackend(name="graphiti", worker=worker, python=None)

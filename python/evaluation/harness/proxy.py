@@ -275,6 +275,10 @@ def _handle_generation(proxy: MeteringProxy, payload: dict[str, Any], *, kind: s
     forwarded = dict(payload)
     forwarded["model"] = ALLOWED_MODEL
     stream = bool(forwarded.pop("stream", False))
+    if "max_tokens" in forwarded:
+        if "max_completion_tokens" not in forwarded:
+            forwarded["max_completion_tokens"] = forwarded["max_tokens"]
+        forwarded.pop("max_tokens", None)
     if kind == "chat":
         forwarded["reasoning_effort"] = "none"
         forwarded.pop("reasoning", None)

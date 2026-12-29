@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -40,6 +41,8 @@ class SubprocessBackend(MemoryBackendAdapter):
         self._stats = BackendStats(known_at_supported=False)
         self._storage_dir: Path | None = None
         self._proc: subprocess.Popen[str] | None = None
+        self._stderr_tail = ""
+        self._stderr_thread: threading.Thread | None = None
 
     def self_test(self) -> dict[str, Any]:
         if not self.worker.exists():
@@ -76,6 +79,9 @@ class SubprocessBackend(MemoryBackendAdapter):
             text=True,
             env=_worker_env(),
         )
+        self._stderr_tail = ""
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, name=f"{self.name}-stderr", daemon=True)
+        self._stderr_thread.start()
         self._rpc({"op": "reset", "run_id": run_id, "storage_dir": str(storage_dir)})
         self._stats = BackendStats(known_at_supported=False)
 
@@ -119,9 +125,17 @@ class SubprocessBackend(MemoryBackendAdapter):
         as_of: int | None = None,
         known_at: int | None = None,
         top_k: int = 10,
+        session_id: str | None = None,
     ) -> SearchResult:
         start = time.perf_counter_ns()
-        reply = self._rpc({"op": "search", "query": query, "as_of": as_of, "known_at": known_at, "top_k": top_k})
+        reply = self._rpc({
+            "op": "search",
+            "query": query,
+            "as_of": as_of,
+            "known_at": known_at,
+            "top_k": top_k,
+            "session_id": session_id,
+        })
         e2e = time.perf_counter_ns() - start
         core = int(reply.get("latency_ns") or e2e)
         hits = [
@@ -165,7 +179,20 @@ class SubprocessBackend(MemoryBackendAdapter):
             self._proc.kill()
         except Exception:
             pass
+        if self._stderr_thread is not None:
+            self._stderr_thread.join(timeout=1)
+            self._stderr_thread = None
         self._proc = None
+
+    def _drain_stderr(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stderr is None:
+            return
+        try:
+            for line in proc.stderr:
+                self._stderr_tail = (self._stderr_tail + line)[-4000:]
+        except Exception:
+            return
 
     def _rpc(self, request: dict[str, Any]) -> dict[str, Any]:
         if self._proc is None or self._proc.stdin is None or self._proc.stdout is None:
@@ -177,9 +204,7 @@ class SubprocessBackend(MemoryBackendAdapter):
         while True:
             line = self._proc.stdout.readline()
             if not line:
-                err = ""
-                if self._proc.stderr is not None:
-                    err = self._proc.stderr.read()[-800:]
+                err = self._stderr_tail[-800:]
                 raise RuntimeError(err or f"{self.name} worker exited")
             stripped = line.strip()
             if not stripped:
