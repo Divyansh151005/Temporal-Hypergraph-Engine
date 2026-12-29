@@ -396,7 +396,7 @@ def render_table(results: list[dict[str, Any]]) -> str:
         track = result["track"]
         for name, cfg in result["configs"].items():
             stale = cfg.get("stale_fact_rate")
-            phantom = cfg.get("phantom_correction_overlap_rate")
+            phantom = cfg.get("phantom_turn_leakage_rate")
             lines.append(
                 f"| {track} | {name} | {cfg.get('metric')} | {cfg['recall_at_k']:.3f} | "
                 f"{cfg['mean_context_tokens']:.1f} | {cfg['latency_p50_ns']/1e6:.3f} | {cfg['latency_p99_ns']/1e6:.3f} | "

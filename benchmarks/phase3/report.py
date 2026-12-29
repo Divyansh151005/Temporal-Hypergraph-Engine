@@ -7,13 +7,18 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+EVAL_ROOT = REPO_ROOT / "python" / "evaluation"
+if str(EVAL_ROOT) not in sys.path:
+    sys.path.insert(0, str(EVAL_ROOT))
 
 
 def load_records(directory: Path) -> list[dict[str, Any]]:
@@ -26,6 +31,8 @@ def load_records(directory: Path) -> list[dict[str, Any]]:
 
 
 def fmt_ci(metric: Any) -> str:
+    if isinstance(metric, dict) and metric.get("unscored"):
+        return "unscored"
     if not isinstance(metric, dict) or "point" not in metric:
         return "—"
     if metric.get("n") == 0:
@@ -45,6 +52,36 @@ TRACK2_FULL_CONTEXT_NOTE = (
     "(1,007,798 > 922,000). Stage A concatenated successive LongMemEval haystacks into "
     "one growing prompt, so the request exceeded a single ~101K-token item."
 )
+
+
+def _load_rescore():
+    path = Path(__file__).resolve().parent / "rescore_track5.py"
+    spec = importlib.util.spec_from_file_location("rescore_track5", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _track5_rescored(rec: dict[str, Any]) -> dict[str, Any] | None:
+    if rec.get("track") != "5" or rec.get("status") == "not_run" or not rec.get("per_query"):
+        return None
+    try:
+        from hypergraph_evaluation.track5.generate import generate_corpus
+    except ImportError:
+        return None
+    module = _load_rescore()
+    corpus = generate_corpus(str(rec.get("mode") or "smoke"), seed=int((rec.get("config") or {}).get("seed") or 7))
+    return module.rescore_record(rec, corpus)
+
+
+def _judge_rate(rec: dict[str, Any], rescored: dict[str, Any] | None) -> str:
+    if rescored is not None and rescored.get("judge") is not None:
+        return f"{float(rescored['judge']):.3f}"
+    judged = [1.0 if row.get("judge") == "correct" else 0.0 for row in rec.get("per_query") or [] if row.get("judge")]
+    if not judged:
+        return "—"
+    return f"{(sum(judged) / len(judged)):.3f}"
 
 
 def _is_track2_full_context_limit(rec: dict[str, Any]) -> bool:
@@ -95,21 +132,32 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
         )
     lines += ["", "## Track 5 bitemporal table", ""]
     lines.append(
-        "| Backend | n scored | F1 full | F1 matched-15 | phantom F1 | phantom_turn_leakage_rate | phantom_correction_leakage_rate | stale_fact_rate | mean_context_tokens |"
+        "| Backend | n scored | F1 full | F1 matched-15 | Judge | phantom_turn_leakage_rate | exact_prefix_leakage | paraphrase_correction_leakage_rate | stale_fact_rate | mean_context_tokens |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
     for rec in records:
         if rec.get("track") != "5" or rec.get("status") == "not_run":
             continue
         metrics = rec.get("metrics") or {}
+        rescored = _track5_rescored(rec)
         tokens = metrics.get("mean_context_tokens")
         token_cell = f"{tokens:.1f}" if isinstance(tokens, (int, float)) else "—"
+        exact = fmt_phantom(metrics, "phantom_correction_leakage_rate")
+        paraphrase = "—"
+        stale = fmt_ci(metrics.get("stale_fact_rate"))
+        if rescored is not None:
+            module = _load_rescore()
+            if metrics.get("n_phantom"):
+                exact = module._point(rescored.get("exact_prefix_leakage"))
+                paraphrase = module._point(rescored.get("paraphrase_correction_leakage_rate"))
+            stale_rescored_metric = rescored.get("stale_fact_rate")
+            stale = module._point(stale_rescored_metric) if stale_rescored_metric is not None else stale
         lines.append(
             f"| {rec.get('backend')} | {metrics.get('n_scored', '—')} | {fmt_ci(metrics.get('f1'))} | "
-            f"{fmt_ci(metrics.get('f1_matched_15'))} | {fmt_phantom(metrics, 'phantom_f1')} | "
+            f"{fmt_ci(metrics.get('f1_matched_15'))} | {_judge_rate(rec, rescored)} | "
             f"{fmt_phantom(metrics, 'phantom_turn_leakage_rate')} | "
-            f"{fmt_phantom(metrics, 'phantom_correction_leakage_rate')} | "
-            f"{fmt_ci(metrics.get('stale_fact_rate'))} | {token_cell} |"
+            f"{exact} | {paraphrase} | "
+            f"{stale} | {token_cell} |"
         )
     lines += ["", "## Track 6 storage-layer table", ""]
     lines.append("| Backend | F1 | Recall | Stale | p50 ms | p95 ms | p99 ms | max ms | Jaccard vs networkx_temporal |")
@@ -138,11 +186,18 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
     lines.append("- Track 6 is storage-layer / oracle-seed and is not a Tracks 1–5 headline.")
     lines.append("- Track 5 `F1 matched-15` is scored only on items answered by `thg_pyo3`, `thg_grpc_tcp`, and `hybrid_rag`.")
     lines.append("- Track 5 `phantom_turn_leakage_rate` is the fraction of phantom probes returning any fact with `recorded_at_ns > known_at_ns`.")
-    lines.append("- Track 5 `phantom_correction_leakage_rate` is the fraction of phantom probes returning the post-`known_at` correction/retraction turn.")
+    lines.append("- Track 5 `exact_prefix_leakage` is the fraction of phantom probes returning the post-`known_at` correction/retraction turn via the 40-character prefix matcher.")
+    lines.append("- Track 5 `paraphrase_correction_leakage_rate` flags correction paraphrases (`retract|correction|updated record`) that the prefix matcher misses.")
     lines.append("- Track 5 phantom leakage columns are `—` when a backend skipped those probes.")
+    lines.append("- Track 5 competitor hits often lack `source_ids` and `recorded_at_ns`. Paraphrased memories can bypass the 40-character matcher, so phantom/stale `0.000` is not evidence of no leakage. Those stores are `unscored` on timestamp leakage; overlap diagnostics are recorded separately.")
     lines.append("- Track 5 phantom probes ask what was recorded as of the original belief time, with the later correction already ingested.")
+    lines.append("- Track 5 `full_context` and `hybrid_rag` can show `0.000` phantom correction leakage with a high `stale_fact_rate`. `full_context` phantom `as_of` excludes the later correction turn, so the retrieved context is only the original turn. `hybrid_rag` phantom `as_of` is the last turn, so the correction was eligible, but `top_k=3` returned the original turn plus two later “timeline still holds” turns and missed the `Correction:` / `retract` text. Those zeros are retrieval artifacts, not bitemporal isolation.")
+    lines.append("- Track 5 `full_context` and `hybrid_rag` report `0.000` `paraphrase_correction_leakage_rate` alongside `0.762` / `0.619` `stale_fact_rate` because phantom `as_of` retrieval can miss the correction, while later as-of queries still retrieve the superseded original turn.")
+    lines.append("- Track 5 `stale_fact_rate` is the fraction of scored queries returning a fact already superseded at the query as-of time. It is computed over all 21 queries, not phantom-only, which is why later as-of/nary/abs queries can keep stale high after the correction timestamp.")
+    lines.append("- Track 5 `phantom_correction_overlap_rate` is lexical/token overlap at the 0.5 token threshold, not timestamp leakage and not a `known_at` leak. Offline Track 5 TABLE `phantom=0.800` was that overlap rate: the original `APPROVED_TRANSFER` hit shares `Shah` / `APPROVED_TRANSFER` tokens with the correction.")
+    lines.append("- Track 5 Mem0 retrieved `December 29, 2026` on at least one probe. That string is an observed hallucination, not a competitor prompt patch.")
     lines.append("- Track 5 `hybrid_rag` headline retrieval uses `top_k=3`; phantom correction leakage at `top_k=1` and `top_k=3` is recorded in the result JSON.")
-    lines.append("- Track 5 `stale_fact_rate` is the fraction of scored queries returning a fact already superseded at the query as-of time.")
+    lines.append("- This smoke table keeps the `d4a4a90` answer prompt. A HEAD-prompt rerun waits until every Track 5 backend, including Stage B competitors, is re-answered together.")
     lines.append("- Track 5 `mean_context_tokens` counts retrieved context with tiktoken `o200k_base`.")
     lines.append("- Competitor scores are omitted unless that backend actually ran.")
     lines.append("- Pricing tables must be re-verified before any paid run.")
@@ -166,6 +221,10 @@ def _mode_map(scale: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
 
 def _mib(num_bytes: int | float) -> float:
     return float(num_bytes) / (1024 * 1024)
+
+
+def _gib(num_bytes: int | float) -> float:
+    return float(num_bytes) / (1024 * 1024 * 1024)
 
 
 def _comma(value: int | float) -> str:
@@ -206,7 +265,7 @@ def render_colab_track0(repo_root: Path) -> list[str]:
     phase3 = repo_root / "results" / "phase3"
     v201_dir = phase3 / "colab_track0_v201_full"
     head_dir = phase3 / "colab_track0_head_full"
-    bulk_dir = phase3 / "colab_track0" / "head_bulk_fixed"
+    bulk_dir = phase3 / "colab_track0" / "head_bulk_postfix"
     v201_scale = _load_json(v201_dir / "scale_10m.json")
     head_scale = _load_json(head_dir / "scale_10m.json")
     bulk_scale = _load_json(bulk_dir / "scale_10m_bulk.json")
@@ -247,7 +306,7 @@ def render_colab_track0(repo_root: Path) -> list[str]:
 
     v201_chaos = _chaos_stats(v201_dir / "thg_colab_run.log")
     head_chaos = _chaos_stats(head_dir / "thg_colab_run.log")
-    bulk_sha = (bulk_scale.get("environment") or {}).get("git_sha", "d4a4a90-dirty")
+    bulk_sha = (bulk_scale.get("environment") or {}).get("git_sha", "a4768ab")
 
     lines = [
         "",
@@ -262,9 +321,11 @@ def render_colab_track0(repo_root: Path) -> list[str]:
         f"- GPU: Tesla T4",
         f"- OS: `{env.get('os', 'linux x86_64')}`",
         f"- Rust: `{env.get('rustc', 'rustc 1.101.0')}`",
-        f"- `v2.0.1` SHA: `{v201_fp.get('source_sha', 'ff821f95780af31d86539dc36612098fe6390d27')}`",
-        f"- HEAD full SHA: `{head_fp.get('source_sha', 'd4a4a90d2d0bce36ad8c806f4c60b5d48054a0bf')}`",
-        f"- Patched bulk SHA: `{bulk_sha}`",
+        f"- `v2.0.1` = `ff821f9` (`{v201_fp.get('source_sha', 'ff821f95780af31d86539dc36612098fe6390d27')}`)",
+        f"- Batched / soak / chaos / 100K = `d4a4a90` (`{head_fp.get('source_sha', 'd4a4a90d2d0bce36ad8c806f4c60b5d48054a0bf')}`)",
+        f"- Clean 10M bulk = `a4768ab` (`{bulk_sha}`)",
+        "- Unfixed `d4a4a90` bulk is invalid at `27,089,625` live nodes.",
+        "- `d4a4a90-dirty` is retained only in `results/phase3/` archives as corroborating.",
         "",
         "### Batched 10M ingest",
         "",
@@ -285,22 +346,24 @@ def render_colab_track0(repo_root: Path) -> list[str]:
         f"HEAD THG3 WAL is `{_comma(wal_delta)}` bytes larger than `v2.0.1` "
         f"(`{_comma(wal_head)} - {_comma(wal_v201)} = {_comma(wal_delta)}`), about `{wal_per_edge:.0f} B/edge`.",
         "",
-        "### Patched bulk 10M ingest",
+        "### Clean bulk 10M ingest",
         "",
-        "Valid bulk numbers are from the Colab intern-patched `d4a4a90-dirty` rerun. "
-        "The earlier unfixed bulk run is not a valid throughput comparison: "
-        f"`live_nodes` was `{_comma(unfixed.get('memory-bulk', {}).get('live_nodes', 0))}` instead of `1,999,792`.",
+        "Valid bulk numbers are from the clean `a4768ab` Colab rerun. "
+        "The earlier unfixed `d4a4a90` bulk run is not a valid throughput comparison: "
+        f"`live_nodes` was `{_comma(unfixed.get('memory-bulk', {}).get('live_nodes', 0))}` instead of `1,999,792`. "
+        "`d4a4a90-dirty` remains in `results/phase3/` archives as corroborating.",
         "",
-        "| Mode | Edges | Wall s | Edges/s | Peak RSS bytes | WAL bytes | live_nodes | max_degree |",
-        "|---|---|---|---|---|---|---|---|",
+        "| SHA | Mode | Edges | Wall s | Edges/s | Peak RSS | WAL bytes | live_nodes | live_hyperedges | max_degree |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for name in ("memory-bulk", "wal-buffered-bulk"):
         row = bulk_modes[name]
         wal = row.get("wal_disk_bytes")
         lines.append(
-            f"| {name} | {_comma(row['ingested_edges'])} | {row['wall_secs']:.3f} | "
-            f"{_comma(round(row['sustained_edges_per_sec']))} | {_comma(row['peak_rss_bytes'])} | "
-            f"{_comma(wal) if wal is not None else '—'} | {_comma(row['live_nodes'])} | {_comma(row['max_node_degree'])} |"
+            f"| `a4768ab` | {name} | {_comma(row['ingested_edges'])} | {row['wall_secs']:.1f} | "
+            f"{_comma(round(row['sustained_edges_per_sec']))} | {_gib(row['peak_rss_bytes']):.2f} GiB | "
+            f"{_comma(wal) if wal is not None else '—'} | {_comma(row['live_nodes'])} | "
+            f"{_comma(row['live_hyperedges'])} | {_comma(row['max_node_degree'])} |"
         )
 
     v201_hg, head_hg = hg(v201_comp), hg(head_comp)
@@ -363,24 +426,31 @@ def render_colab_track0(repo_root: Path) -> list[str]:
         f"`v2.0.1` arcswap readers-only p99 rises from {reader_p99(v201_conc, 1)} µs at 1 reader to {reader_p99(v201_conc, 64)} µs at 64 readers. "
         f"`d4a4a90` rises from {reader_p99(head_conc, 1)} µs to {reader_p99(head_conc, 64)} µs. "
         "p99 climbs at 16–64 readers because those threads oversubscribe the 2-vCPU Colab host.",
-        "",
-        "Bulk ingest on a clean post-fix `main` SHA is still pending. The valid bulk numbers above were measured on `d4a4a90-dirty`.",
     ]
     return lines
 
 
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--in", dest="indir", required=True)
+    parser.add_argument("--in", dest="indir", required=True, action="append")
     parser.add_argument("--out", default=str(REPO_ROOT / "docs" / "PHASE3_BENCHMARK_REPORT.md"))
     args = parser.parse_args()
-    indir = Path(args.indir)
-    if not indir.is_absolute():
-        indir = REPO_ROOT / indir
-    records = load_records(indir)
-    text = render(records, indir)
+    indirs = []
+    records = []
+    seen: set[tuple[str, str]] = set()
+    for raw in args.indir:
+        indir = Path(raw)
+        if not indir.is_absolute():
+            indir = REPO_ROOT / indir
+        indirs.append(indir)
+        for rec in load_records(indir):
+            key = (str(rec.get("track")), str(rec.get("backend")))
+            if key in seen:
+                records = [row for row in records if (str(row.get("track")), str(row.get("backend"))) != key]
+            seen.add(key)
+            records.append(rec)
+    source = Path(", ".join(str(path) for path in indirs))
+    text = render(records, source)
     out = Path(args.out)
     if not out.is_absolute():
         out = REPO_ROOT / out

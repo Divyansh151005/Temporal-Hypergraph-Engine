@@ -1,29 +1,35 @@
 # Phase 3 Benchmark Report
 
-Generated 2026-12-28T05:34:51+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/report_src`.
+Generated 2026-12-29T19:48:46+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/report_canary`.
 Every number below is read from measured result JSON. Missing backends are omitted or marked `not_run`.
 
 | Track | Backend | Status | Oracle | Storage-layer | known_at | subsecond known_at | Metric |
 |---|---|---|---|---|---|---|---|
-| 1 | full_context | ok | False | False | False | False | score 0.062 [0.000, 0.125] |
-| 1 | hybrid_rag | ok | False | False | False | False | score 0.062 [0.000, 0.125] |
-| 1 | thg_pyo3 | ok | False | False | True | False | score 0.062 [0.000, 0.125] |
-| 2 | full_context | ok | False | False | False | False | score 0.500 [0.000, 1.000] |
-| 2 | hybrid_rag | ok | False | False | False | False | score 0.500 [0.000, 1.000] |
-| 2 | thg_pyo3 | ok | False | False | True | False | score 0.500 [0.000, 1.000] |
-| 3 | full_context | ok | False | False | False | False | score 0.400 [0.400, 0.400] |
-| 3 | hybrid_rag | ok | False | False | False | False | score 0.400 [0.400, 0.400] |
-| 3 | thg_pyo3 | ok | False | False | True | False | score 0.400 [0.400, 0.400] |
-| 4 | full_context | ok | False | False | False | False | score 0.000 [0.000, 0.000] |
-| 4 | hybrid_rag | ok | False | False | False | False | score 0.000 [0.000, 0.000] |
-| 4 | thg_pyo3 | ok | False | False | True | False | score 0.000 [0.000, 0.000] |
-| 5 | hybrid_rag | ok | False | False | False | False | F1 0.492 [0.368, 0.622] |
-| 5 | thg_grpc_tcp | ok | False | False | True | True | F1 0.760 [0.607, 0.905] |
-| 5 | thg_pyo3 | ok | False | False | True | False | F1 0.709 [0.479, 0.891] |
+| 1 | cognee | ok | False | False | False | False | F1 0.211 [0.065, 0.378] |
+| 1 | full_context | ok | False | False | False | False | F1 0.224 [0.116, 0.378] |
+| 1 | graphiti | ok | False | False | False | False | F1 0.110 [0.019, 0.278] |
+| 1 | hybrid_rag | ok | False | False | False | False | F1 0.102 [0.014, 0.250] |
+| 1 | mem0 | not_run | False | False | False | False | not_run: non-oracle public track; live extract/answer/judge; RuntimeError: LLMError: LLM  |
+| 1 | thg_pyo3 | ok | False | False | True | False | F1 0.192 [0.075, 0.339] |
+| 2 | full_context | ok | False | False | False | False | F1 0.578 [0.404, 0.768] |
+| 2 | hybrid_rag | ok | False | False | False | False | F1 0.072 [0.010, 0.151] |
+| 2 | thg_pyo3 | ok | False | False | True | False | F1 0.723 [0.513, 0.902] |
+| 3 | full_context | ok | False | False | False | False | F1 0.331 [0.248, 0.418] |
+| 3 | hybrid_rag | ok | False | False | False | False | F1 0.325 [0.235, 0.420] |
+| 3 | thg_pyo3 | ok | False | False | True | False | F1 0.257 [0.189, 0.325] |
+| 4 | thg_pyo3 | ok | False | False | True | False | F1 0.054 [0.025, 0.086] |
+| 5 | cognee | ok | False | False | False | False | F1 0.348 [0.232, 0.460] |
+| 5 | full_context | ok | False | False | False | False | F1 0.568 [0.408, 0.713] |
+| 5 | graphiti | ok | False | False | False | False | F1 0.236 [0.156, 0.329] |
+| 5 | hybrid_rag | ok | False | False | False | False | F1 0.296 [0.192, 0.413] |
+| 5 | mem0 | ok | False | False | False | False | F1 0.367 [0.250, 0.484] |
+| 5 | thg_grpc_tcp | ok | False | False | True | True | F1 0.346 [0.231, 0.464] |
+| 5 | thg_pyo3 | ok | False | False | True | False | F1 0.260 [0.134, 0.391] |
 | 6 | bm25_dense | ok | True | True | False | False | F1 0.035 [0.027, 0.044]; Jaccard vs networkx_temporal 0.076 [0.064, 0.091] |
 | 6 | faiss | ok | True | True | False | False | F1 0.035 [0.027, 0.044]; Jaccard vs networkx_temporal 0.076 [0.064, 0.091] |
 | 6 | faiss_hnsw | ok | True | True | False | False | F1 0.030 [0.023, 0.039]; Jaccard vs networkx_temporal 0.075 [0.063, 0.089] |
 | 6 | falkor | ok | True | True | False | False | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 1.000 [1.000, 1.000] |
+| 6 | lancedb | not_run | True | True | False | False | not_run: storage-layer oracle-seed Track 6; not a Tracks 1-5 headline; LanceDB import fai |
 | 6 | networkx | ok | True | True | False | False | F1 0.127 [0.113, 0.139]; Jaccard vs networkx_temporal 0.211 [0.198, 0.225] |
 | 6 | networkx_temporal | ok | True | True | False | False | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 1.000 [1.000, 1.000] |
 | 6 | thg_grpc_tcp | ok | True | True | True | True | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 0.992 [0.988, 0.995] |
@@ -32,11 +38,15 @@ Every number below is read from measured result JSON. Missing backends are omitt
 
 ## Track 5 bitemporal table
 
-| Backend | n scored | F1 full | F1 matched-15 | phantom F1 | phantom_turn_leakage_rate | phantom_correction_leakage_rate | stale_fact_rate | mean_context_tokens |
-|---|---|---|---|---|---|---|---|---|
-| hybrid_rag | 21 | 0.492 [0.368, 0.622] | 0.557 [0.394, 0.727] | 0.278 [0.257, 0.290] | 1.000 [1.000, 1.000] | 0.000 [0.000, 0.000] | 0.524 [0.286, 0.714] | 32.8 |
-| thg_grpc_tcp | 21 | 0.760 [0.607, 0.905] | 0.709 [0.479, 0.891] | 0.866 [0.862, 0.870] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 24.3 |
-| thg_pyo3 | 15 | 0.709 [0.479, 0.891] | 0.709 [0.479, 0.891] | — | — | — | 0.000 [0.000, 0.000] | 21.4 |
+| Backend | n scored | F1 full | F1 matched-15 | Judge | phantom_turn_leakage_rate | exact_prefix_leakage | paraphrase_correction_leakage_rate | stale_fact_rate | mean_context_tokens |
+|---|---|---|---|---|---|---|---|---|---|
+| cognee | 21 | 0.348 [0.232, 0.460] | — | 0.190 | 0.000 [0.000, 0.000] | 0.000 | 1.000 | 0.000 | 30.7 |
+| full_context | 21 | 0.568 [0.408, 0.713] | — | 0.667 | 0.000 [0.000, 0.000] | 0.000 | 0.000 | 0.762 | 329.0 |
+| graphiti | 21 | 0.236 [0.156, 0.329] | — | 0.095 | 0.000 [0.000, 0.000] | 0.000 | 0.000 | 0.000 | 99.1 |
+| hybrid_rag | 21 | 0.296 [0.192, 0.413] | 0.269 [0.137, 0.422] | 0.143 | 1.000 [1.000, 1.000] | 0.000 | 0.000 | 0.619 | 37.6 |
+| mem0 | 21 | 0.367 [0.250, 0.484] | — | 0.333 | 0.000 [0.000, 0.000] | 0.000 | 0.800 | 0.000 | 75.2 |
+| thg_grpc_tcp | 21 | 0.346 [0.231, 0.464] | 0.248 [0.130, 0.377] | 0.381 | 0.000 [0.000, 0.000] | 0.000 | 0.000 | 0.000 | 226.5 |
+| thg_pyo3 | 15 | 0.260 [0.134, 0.391] | 0.260 [0.134, 0.391] | 0.200 | — | — | — | 0.000 | 285.0 |
 
 ## Track 6 storage-layer table
 
@@ -69,11 +79,18 @@ Every number below is read from measured result JSON. Missing backends are omitt
 - Track 6 is storage-layer / oracle-seed and is not a Tracks 1–5 headline.
 - Track 5 `F1 matched-15` is scored only on items answered by `thg_pyo3`, `thg_grpc_tcp`, and `hybrid_rag`.
 - Track 5 `phantom_turn_leakage_rate` is the fraction of phantom probes returning any fact with `recorded_at_ns > known_at_ns`.
-- Track 5 `phantom_correction_leakage_rate` is the fraction of phantom probes returning the post-`known_at` correction/retraction turn.
+- Track 5 `exact_prefix_leakage` is the fraction of phantom probes returning the post-`known_at` correction/retraction turn via the 40-character prefix matcher.
+- Track 5 `paraphrase_correction_leakage_rate` flags correction paraphrases (`retract|correction|updated record`) that the prefix matcher misses.
 - Track 5 phantom leakage columns are `—` when a backend skipped those probes.
+- Track 5 competitor hits often lack `source_ids` and `recorded_at_ns`. Paraphrased memories can bypass the 40-character matcher, so phantom/stale `0.000` is not evidence of no leakage. Those stores are `unscored` on timestamp leakage; overlap diagnostics are recorded separately.
 - Track 5 phantom probes ask what was recorded as of the original belief time, with the later correction already ingested.
+- Track 5 `full_context` and `hybrid_rag` can show `0.000` phantom correction leakage with a high `stale_fact_rate`. `full_context` phantom `as_of` excludes the later correction turn, so the retrieved context is only the original turn. `hybrid_rag` phantom `as_of` is the last turn, so the correction was eligible, but `top_k=3` returned the original turn plus two later “timeline still holds” turns and missed the `Correction:` / `retract` text. Those zeros are retrieval artifacts, not bitemporal isolation.
+- Track 5 `full_context` and `hybrid_rag` report `0.000` `paraphrase_correction_leakage_rate` alongside `0.762` / `0.619` `stale_fact_rate` because phantom `as_of` retrieval can miss the correction, while later as-of queries still retrieve the superseded original turn.
+- Track 5 `stale_fact_rate` is the fraction of scored queries returning a fact already superseded at the query as-of time. It is computed over all 21 queries, not phantom-only, which is why later as-of/nary/abs queries can keep stale high after the correction timestamp.
+- Track 5 `phantom_correction_overlap_rate` is lexical/token overlap at the 0.5 token threshold, not timestamp leakage and not a `known_at` leak. Offline Track 5 TABLE `phantom=0.800` was that overlap rate: the original `APPROVED_TRANSFER` hit shares `Shah` / `APPROVED_TRANSFER` tokens with the correction.
+- Track 5 Mem0 retrieved `December 29, 2026` on at least one probe. That string is an observed hallucination, not a competitor prompt patch.
 - Track 5 `hybrid_rag` headline retrieval uses `top_k=3`; phantom correction leakage at `top_k=1` and `top_k=3` is recorded in the result JSON.
-- Track 5 `stale_fact_rate` is the fraction of scored queries returning a fact already superseded at the query as-of time.
+- This smoke table keeps the `d4a4a90` answer prompt. A HEAD-prompt rerun waits until every Track 5 backend, including Stage B competitors, is re-answered together.
 - Track 5 `mean_context_tokens` counts retrieved context with tiktoken `o200k_base`.
 - Competitor scores are omitted unless that backend actually ran.
 - Pricing tables must be re-verified before any paid run.
@@ -89,9 +106,11 @@ These numbers are from the Google Colab Track 0 runs. They are not the Nov 10 Ka
 - GPU: Tesla T4
 - OS: `linux x86_64`
 - Rust: `rustc 1.101.0 (4fe83d837 2026-12-22)`
-- `v2.0.1` SHA: `ff821f95780af31d86539dc36612098fe6390d27`
-- HEAD full SHA: `d4a4a90d2d0bce36ad8c806f4c60b5d48054a0bf`
-- Patched bulk SHA: `d4a4a90-dirty`
+- `v2.0.1` = `ff821f9` (`ff821f95780af31d86539dc36612098fe6390d27`)
+- Batched / soak / chaos / 100K = `d4a4a90` (`d4a4a90d2d0bce36ad8c806f4c60b5d48054a0bf`)
+- Clean 10M bulk = `a4768ab` (`a4768ab`)
+- Unfixed `d4a4a90` bulk is invalid at `27,089,625` live nodes.
+- `d4a4a90-dirty` is retained only in `results/phase3/` archives as corroborating.
 
 ### Batched 10M ingest
 
@@ -104,14 +123,14 @@ These numbers are from the Google Colab Track 0 runs. They are not the Nov 10 Ka
 
 HEAD THG3 WAL is `170,000,120` bytes larger than `v2.0.1` (`1,405,758,258 - 1,235,758,138 = 170,000,120`), about `17 B/edge`.
 
-### Patched bulk 10M ingest
+### Clean bulk 10M ingest
 
-Valid bulk numbers are from the Colab intern-patched `d4a4a90-dirty` rerun. The earlier unfixed bulk run is not a valid throughput comparison: `live_nodes` was `27,089,625` instead of `1,999,792`.
+Valid bulk numbers are from the clean `a4768ab` Colab rerun. The earlier unfixed `d4a4a90` bulk run is not a valid throughput comparison: `live_nodes` was `27,089,625` instead of `1,999,792`. `d4a4a90-dirty` remains in `results/phase3/` archives as corroborating.
 
-| Mode | Edges | Wall s | Edges/s | Peak RSS bytes | WAL bytes | live_nodes | max_degree |
-|---|---|---|---|---|---|---|---|
-| memory-bulk | 10,000,000 | 102.152 | 97,894 | 3,414,654,976 | — | 1,999,792 | 21,273 |
-| wal-buffered-bulk | 10,000,000 | 107.940 | 92,644 | 4,056,367,104 | 1,405,758,378 | 1,999,792 | 21,273 |
+| SHA | Mode | Edges | Wall s | Edges/s | Peak RSS | WAL bytes | live_nodes | live_hyperedges | max_degree |
+|---|---|---|---|---|---|---|---|---|---|
+| `a4768ab` | memory-bulk | 10,000,000 | 104.1 | 96,085 | 3.18 GiB | — | 1,999,792 | 10,000,000 | 21,273 |
+| `a4768ab` | wal-buffered-bulk | 10,000,000 | 108.1 | 92,507 | 3.71 GiB | 1,405,758,378 | 1,999,792 | 10,000,000 | 21,273 |
 
 ### 100K / 500K competitor bench
 
@@ -142,5 +161,3 @@ File-backed RSS growth fell from `+630.2 MiB` to `+51.9 MiB`. KV records fell fr
 ### Concurrency note
 
 `v2.0.1` arcswap readers-only p99 rises from 449.023 µs at 1 reader to 125435.903 µs at 64 readers. `d4a4a90` rises from 471.295 µs to 124452.863 µs. p99 climbs at 16–64 readers because those threads oversubscribe the 2-vCPU Colab host.
-
-Bulk ingest on a clean post-fix `main` SHA is still pending. The valid bulk numbers above were measured on `d4a4a90-dirty`.

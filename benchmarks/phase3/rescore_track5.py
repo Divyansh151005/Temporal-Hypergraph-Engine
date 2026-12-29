@@ -79,6 +79,8 @@ def rescore_record(record: dict[str, Any], corpus: dict[str, Any]) -> dict[str, 
     rows = []
     for saved in record.get("per_query") or []:
         qid = saved.get("id")
+        if saved.get("excluded_from_headline"):
+            continue
         question = dict(questions.get(qid) or {})
         if not question:
             continue
@@ -133,6 +135,16 @@ def main() -> int:
                 for hit in row.get("contexts") or []:
                     if "December 29, 2026" in str(hit.get("text") or ""):
                         mem0_hallucination = True
+    print(
+        "note: full_context and hybrid_rag can show 0.000 phantom correction leakage with a high "
+        "stale_fact_rate. full_context phantom as_of excludes the later correction turn; hybrid_rag "
+        "phantom as_of is the last turn, but top_k=3 can miss the correction. stale_fact_rate is "
+        "over all 21 queries, so later as-of queries can still retrieve the superseded original turn."
+    )
+    print(
+        "note: phantom_correction_overlap_rate is entity/topic overlap at the 0.5 token threshold, "
+        "not a known_at timestamp leak. Offline Track 5 TABLE phantom=0.800 was that overlap rate."
+    )
     if mem0_hallucination:
         print(
             'note: Mem0 retrieved "December 29, 2026" on Track 5; this is an observed hallucination, '
