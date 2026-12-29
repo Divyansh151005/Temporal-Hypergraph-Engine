@@ -340,7 +340,7 @@ def test_align_correction_marks_retract_text():
     assert aligned[0]["event_type"] == "CORRECTION"
 
 
-def test_rescore_track5_reads_saved_canary_and_reanswer():
+def test_rescore_track5_scores_saved_contexts(tmp_path: Path):
     import importlib.util
 
     path = Path(__file__).resolve().parents[3] / "benchmarks" / "phase3" / "rescore_track5.py"
@@ -349,8 +349,29 @@ def test_rescore_track5_reads_saved_canary_and_reanswer():
     assert spec.loader is not None
     spec.loader.exec_module(module)
     corpus = generate_corpus("smoke", seed=7)
-    record = module._load_backend(list(module.DEFAULT_SOURCES), "hybrid_rag")
-    assert record is not None
-    scored = module.rescore_record(record, corpus)
-    assert scored["n"] == 21
+    per_query = []
+    for question in corpus["questions"]:
+        scenario = next(item for item in corpus["scenarios"] if item["id"] == question["scenario_id"])
+        gold = next(fact for fact in scenario["gold_facts"] if fact["id"] in (question.get("gold_ids") or [fact["id"]]))
+        per_query.append({
+            "id": question["id"],
+            "answer": question.get("gold") or "UNKNOWN",
+            "judge": "correct",
+            "phantom_probe": bool(question.get("phantom_probe")),
+            "contexts": [{"text": gold["text"], "source_ids": [gold["id"]], "recorded_at_ns": 10}],
+        })
+    record = {
+        "backend": "hybrid_rag",
+        "known_at_supported": False,
+        "config": {"seed": 7},
+        "metrics": {"stale_fact_rate": {"point": 0.0}, "f1": {"point": 1.0}},
+        "per_query": per_query,
+    }
+    (tmp_path / "track5_hybrid_rag.json").write_text(json.dumps(record))
+    loaded = module._load_backend([tmp_path], "hybrid_rag")
+    assert loaded is not None
+    scored = module.rescore_record(loaded, corpus)
+    assert scored["n"] == len(corpus["questions"])
     assert "paraphrase_correction_leakage_rate" in scored
+    missing = module._load_backend([tmp_path / "absent"], "hybrid_rag")
+    assert missing is None
