@@ -422,7 +422,37 @@ fn single_write(mode: Mode, cfg: &Config) -> SingleWrite {
     }
 }
 
+fn print_help() {
+    println!(
+        "\
+scale_stress — extreme-scale temporal hypergraph ingest
+
+Modes: memory, wal-buffered, wal-fsync, memory-bulk, wal-buffered-bulk, wal-fsync-bulk
+
+Usage:
+  cargo bench -p thg-benchmarks --bench scale_stress -- [OPTIONS]
+
+Options:
+  --edges N              Target hyperedge count (default 10000000)
+  --nodes N              Entity label pool (default edges/5)
+  --modes LIST           Comma-separated modes (default memory,wal-buffered,wal-fsync)
+  --batch N              Insert batch size (default 65536)
+  --fsync-edges N        Cap for wal-fsync / wal-fsync-bulk (default 1000000)
+  --out PATH             JSON report path
+  --help, -h             Print this help and exit
+"
+    );
+}
+
+fn wants_help() -> bool {
+    std::env::args().any(|arg| arg == "--help" || arg == "-h")
+}
+
 fn main() {
+    if wants_help() {
+        print_help();
+        return;
+    }
     let args = Args::parse();
     let edges: usize = args.get("edges", 10_000_000);
     let cfg = Config {

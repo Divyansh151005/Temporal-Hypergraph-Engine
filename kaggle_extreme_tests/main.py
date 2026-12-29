@@ -20,7 +20,9 @@ COMPARE_REF = os.environ.get("COMPARE_REF", "")
 DRY_RUN = os.environ.get("PHASE3_CAPABILITY_DRY_RUN", "") in {"1", "true", "TRUE"}
 # Outside /kaggle/working so the source and Rust target/ are not saved as kernel output.
 REPO_DIR = "/tmp/Temporal-Hypergraph-Engine"
-OUT = "/kaggle/working" if os.path.isdir("/kaggle/working") else os.path.abspath("kaggle_working")
+OUT = os.environ.get("OUT_DIR") or (
+    "/kaggle/working" if os.path.isdir("/kaggle/working") else os.path.abspath("kaggle_working")
+)
 
 # scripts/kaggle_job.sh replaces these lines with {filename: source} for the
 # job's other *.py files and a base64 tar.gz of the repo (the GitHub repo is private).

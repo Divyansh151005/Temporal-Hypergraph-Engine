@@ -77,3 +77,70 @@ Every number below is read from measured result JSON. Missing backends are omitt
 - Track 5 `mean_context_tokens` counts retrieved context with tiktoken `o200k_base`.
 - Competitor scores are omitted unless that backend actually ran.
 - Pricing tables must be re-verified before any paid run.
+
+## Track 0 (Colab 2-vCPU / 12 GiB T4)
+
+These numbers are from the Google Colab Track 0 runs. They are not the Nov 10 Kaggle 4-core / 31 GiB results.
+
+### Hardware and provenance
+
+- CPU: `Intel(R) Xeon(R) CPU @ 2.00GHz`, 2 vCPU
+- RAM: 12 GiB (`memory_bytes` 13605818368)
+- GPU: Tesla T4
+- OS: `linux x86_64`
+- Rust: `rustc 1.101.0 (4fe83d837 2026-12-22)`
+- `v2.0.1` SHA: `ff821f95780af31d86539dc36612098fe6390d27`
+- HEAD full SHA: `d4a4a90d2d0bce36ad8c806f4c60b5d48054a0bf`
+- Patched bulk SHA: `d4a4a90-dirty`
+
+### Batched 10M ingest
+
+| SHA | Mode | Edges | Wall s | Edges/s | Peak RSS bytes | WAL bytes | live_nodes | max_degree |
+|---|---|---|---|---|---|---|---|---|
+| `v2.0.1` | memory | 10,000,000 | 113.530 | 88,083 | 3,461,046,272 | — | 1,999,792 | 21,272 |
+| `v2.0.1` | wal-buffered | 10,000,000 | 130.415 | 76,678 | 3,768,111,104 | 1,235,758,138 | 1,999,792 | 21,272 |
+| `d4a4a90` | memory | 10,000,000 | 139.854 | 71,503 | 3,720,478,720 | — | 1,999,792 | 21,273 |
+| `d4a4a90` | wal-buffered | 10,000,000 | 142.268 | 70,290 | 4,013,355,008 | 1,405,758,258 | 1,999,792 | 21,273 |
+
+HEAD THG3 WAL is `170,000,120` bytes larger than `v2.0.1` (`1,405,758,258 - 1,235,758,138 = 170,000,120`), about `17 B/edge`.
+
+### Patched bulk 10M ingest
+
+Valid bulk numbers are from the Colab intern-patched `d4a4a90-dirty` rerun. The earlier unfixed bulk run is not a valid throughput comparison: `live_nodes` was `27,089,625` instead of `1,999,792`.
+
+| Mode | Edges | Wall s | Edges/s | Peak RSS bytes | WAL bytes | live_nodes | max_degree |
+|---|---|---|---|---|---|---|---|
+| memory-bulk | 10,000,000 | 102.152 | 97,894 | 3,414,654,976 | — | 1,999,792 | 21,273 |
+| wal-buffered-bulk | 10,000,000 | 107.940 | 92,644 | 4,056,367,104 | 1,405,758,378 | 1,999,792 | 21,273 |
+
+### 100K / 500K competitor bench
+
+| SHA | Backend | p50 ms | p95 ms | p99 ms | F1 | stale |
+|---|---|---|---|---|---|---|
+| `v2.0.1` | hypergraph | 3.519 | 122.932 | 155.171 | 0.125 | 0.000 |
+| `v2.0.1` | networkx_temporal | 28.059 | 602.116 | 764.599 | 0.125 | 0.000 |
+| `d4a4a90` | hypergraph | 3.664 | 138.324 | 167.723 | 0.125 | 0.000 |
+| `d4a4a90` | networkx_temporal | 25.413 | 561.784 | 700.740 | 0.125 | 0.000 |
+
+`v2.0.1` hypergraph p50 is 8.0x faster than `networkx_temporal`. `d4a4a90` hypergraph p50 is 6.9x faster than `networkx_temporal`. Stale rate is `0.0` / `0.0` vs naive `0.477` / `0.477`.
+
+### 500-iter Qwen2.5-1.5B soak
+
+| SHA | tok/s | file RSS growth MiB | kv_records | compact_triggers | compact pause ms | mismatches | leftover |
+|---|---|---|---|---|---|---|---|
+| `v2.0.1` | 39.32 | 630.2 | 1,600 | 0 | 0.0 | 0 | 0 |
+| `d4a4a90` | 53.44 | 51.9 | 130 | 4 | 67.7 | 0 | 0 |
+
+File-backed RSS growth fell from `+630.2 MiB` to `+51.9 MiB`. KV records fell from `1,600` to `130`. HEAD compaction ran `4` times at `67.7 ms`.
+
+### Chaos SIGKILL
+
+- `v2.0.1`: 5 kills, `0` torn bytes, PASS.
+- `d4a4a90`: 7 kills, `bulk-kill` PASS, `kv-compact-kill` PASS, `0` torn bytes, PASS.
+- `d4a4a90` recovered extra durable edges pre-ack on cycles 1/2/5 (+256, +256, +256); torn bytes remained 0.
+
+### Concurrency note
+
+`v2.0.1` arcswap readers-only p99 rises from 449.023 µs at 1 reader to 125435.903 µs at 64 readers. `d4a4a90` rises from 471.295 µs to 124452.863 µs. p99 climbs at 16–64 readers because those threads oversubscribe the 2-vCPU Colab host.
+
+Bulk ingest on a clean post-fix `main` SHA is still pending. The valid bulk numbers above were measured on `d4a4a90-dirty`.

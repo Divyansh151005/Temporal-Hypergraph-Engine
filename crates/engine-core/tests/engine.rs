@@ -681,6 +681,78 @@ fn bulk_load_hides_uncommitted_writes_and_abort_does_not_resurrect() {
     assert_eq!(engine.snapshot().live_hyperedge_count(), 1);
 }
 
+fn graph_shape(engine: &ConcurrentHypergraphEngine) -> (u32, u32, usize) {
+    let snapshot = engine.snapshot();
+    let max_degree = snapshot
+        .iter_nodes()
+        .map(|node| node.hyperedges.len())
+        .max()
+        .unwrap_or(0);
+    (
+        snapshot.live_node_count(),
+        snapshot.live_hyperedge_count(),
+        max_degree,
+    )
+}
+
+fn overlapping_batches() -> [Vec<NewHyperedge>; 3] {
+    [
+        vec![
+            NewHyperedge::new("E", ["a", "b"], 0),
+            NewHyperedge::new("E", ["b", "c"], 1),
+        ],
+        vec![
+            NewHyperedge::new("E", ["c", "a"], 2),
+            NewHyperedge::new("E", ["a", "d"], 3),
+        ],
+        vec![
+            NewHyperedge::new("E", ["d", "b"], 4),
+            NewHyperedge::new("F", ["a", "c", "d"], 5),
+        ],
+    ]
+}
+
+fn ingest_overlapping(engine: &ConcurrentHypergraphEngine, bulk: bool) {
+    if bulk {
+        engine.begin_bulk().unwrap();
+    }
+    for batch in overlapping_batches() {
+        for result in engine.insert_batch(batch) {
+            result.unwrap();
+        }
+    }
+    if bulk {
+        engine.commit_bulk().unwrap();
+    }
+}
+
+#[test]
+fn bulk_batches_intern_overlapping_labels_like_normal_insert() {
+    let batched = ConcurrentHypergraphEngine::new_test();
+    ingest_overlapping(&batched, false);
+    let bulk = ConcurrentHypergraphEngine::new_test();
+    ingest_overlapping(&bulk, true);
+    assert_eq!(graph_shape(&bulk), graph_shape(&batched));
+    assert_eq!(graph_shape(&bulk), (4, 6, 4));
+    assert_eq!(bulk.node_id("a"), batched.node_id("a"));
+    assert_eq!(bulk.node_id("b"), batched.node_id("b"));
+    assert_eq!(bulk.node_id("c"), batched.node_id("c"));
+    assert_eq!(bulk.node_id("d"), batched.node_id("d"));
+}
+
+#[test]
+fn bulk_intern_survives_wal_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let expected = {
+        let engine = open(dir.path());
+        ingest_overlapping(&engine, true);
+        graph_shape(&engine)
+    };
+    let engine = open(dir.path());
+    assert_eq!(graph_shape(&engine), expected);
+    assert_eq!(engine.snapshot().live_node_count(), 4);
+}
+
 #[test]
 fn bulk_commit_publishes_once_and_survives_restart() {
     let dir = tempfile::tempdir().unwrap();

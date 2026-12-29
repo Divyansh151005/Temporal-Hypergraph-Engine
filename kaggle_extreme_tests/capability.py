@@ -52,7 +52,10 @@ def probe_built_tree(repo_dir: Path) -> dict[str, Any]:
             ["cargo", "bench", "-p", "thg-benchmarks", "--bench", "scale_stress", "--", "--help"],
             cwd=repo_dir,
         )
-        scale_help = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode == 0:
+            scale_help = (proc.stdout or "") + (proc.stderr or "")
+        else:
+            scale_help = ""
     except OSError:
         scale_help = ""
     chaos_help = ""
@@ -76,7 +79,7 @@ def probe_built_tree(repo_dir: Path) -> dict[str, Any]:
         "begin_bulk": engine_begin_bulk,
         "bulk_kill": "--bulk-kill" in chaos_help,
         "kv_compact_kill": "--kv-compact-kill" in chaos_help,
-        "scale_help_excerpt": scale_help[:400],
+        "scale_help_excerpt": scale_help[:2000],
         "chaos_help_excerpt": chaos_help[:400],
     }
 

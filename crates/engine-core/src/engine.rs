@@ -179,6 +179,10 @@ struct WriterState {
     bulk_open: bool,
     bulk_deltas: Vec<IndexDelta>,
     bulk_committed: Option<BipartiteArena>,
+    /// Labels created since [`ConcurrentHypergraphEngine::begin_bulk`].
+    /// `node_index` is unpublished until commit, so later bulk batches must
+    /// intern against this map instead of recreating the same labels.
+    bulk_nodes: HashMap<u64, NodeId>,
 }
 
 enum IndexDelta {
@@ -479,6 +483,7 @@ impl ConcurrentHypergraphEngine {
                 bulk_open: false,
                 bulk_deltas: Vec::new(),
                 bulk_committed: None,
+                bulk_nodes: HashMap::new(),
             }),
             reclaimer: SnapshotReclaimer::start(),
             last_ts_ns: AtomicI64::new(last_ts_ns),
@@ -588,6 +593,7 @@ impl ConcurrentHypergraphEngine {
         self.commit_marker(&mut writer, Mutation::BeginBulk)?;
         writer.bulk_open = true;
         writer.bulk_deltas.clear();
+        writer.bulk_nodes.clear();
         writer.bulk_committed = Some((**self.graph_snapshot.load()).clone());
         Ok(())
     }
@@ -605,6 +611,7 @@ impl ConcurrentHypergraphEngine {
         let deltas = std::mem::take(&mut writer.bulk_deltas);
         writer.bulk_open = false;
         writer.bulk_committed = None;
+        writer.bulk_nodes.clear();
         self.publish(&writer, deltas);
         Ok(())
     }
@@ -622,6 +629,7 @@ impl ConcurrentHypergraphEngine {
         writer.arena = ArenaWriter::from_arena((**self.graph_snapshot.load()).clone());
         writer.bulk_open = false;
         writer.bulk_deltas.clear();
+        writer.bulk_nodes.clear();
         writer.bulk_committed = None;
         Ok(())
     }
@@ -792,6 +800,17 @@ impl ConcurrentHypergraphEngine {
 
         if ctx.frames > 0 {
             if writer.bulk_open {
+                for delta in &ctx.deltas {
+                    match delta {
+                        IndexDelta::NewNode { label_hash, id } => {
+                            writer.bulk_nodes.insert(*label_hash, *id);
+                        }
+                        IndexDelta::RemovedNode { label_hash, .. } => {
+                            writer.bulk_nodes.remove(label_hash);
+                        }
+                        IndexDelta::NewEdge { .. } | IndexDelta::RemovedEdge { .. } => {}
+                    }
+                }
                 writer.bulk_deltas.append(&mut ctx.deltas);
                 writer.bulk_committed = Some(writer.arena.arena().clone());
             } else {
@@ -979,6 +998,7 @@ impl ConcurrentHypergraphEngine {
             .batch_nodes
             .get(&label_hash)
             .copied()
+            .or_else(|| writer.bulk_nodes.get(&label_hash).copied())
             .or_else(|| self.node_index.get(&label_hash).map(|r| *r));
         if let Some(id) = known.filter(|id| writer.arena.arena().node(*id).is_some()) {
             return Ok(id);
