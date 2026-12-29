@@ -128,6 +128,10 @@ def embed_path(cache_dir: Path, key: str) -> Path:
     return cache_dir / "embed" / key[:2] / f"{key}.npy"
 
 
+class SpendCapExceeded(RuntimeError):
+    """Raised before a live API call once cumulative live spend has reached the cap."""
+
+
 @dataclass
 class CostLedger:
     """Live spend vs cache-hit accounting. Thread-safe."""
@@ -137,24 +141,121 @@ class CostLedger:
     live_calls: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    max_spend_usd: float | None = None
+    served_models: dict[str, int] = field(default_factory=dict)
     by_role: dict[str, dict[str, float | int]] = field(default_factory=dict)
+    by_slice: dict[str, dict[str, float | int]] = field(default_factory=dict)
+    slice_track: str = ""
+    slice_backend: str = ""
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def record_hit(self, role: str) -> None:
+    def set_max_spend(self, usd: float | None) -> None:
+        with self._lock:
+            self.max_spend_usd = None if usd is None else float(usd)
+
+    def set_slice(self, track: str, backend: str) -> None:
+        with self._lock:
+            self.slice_track = str(track)
+            self.slice_backend = str(backend)
+
+    def _empty_bucket(self) -> dict[str, float | int]:
+        return {
+            "live_calls": 0,
+            "cache_hits": 0,
+            "usd": 0.0,
+            "live_usd": 0.0,
+            "live_prompt_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+            "cache_hit_equiv_usd": 0.0,
+        }
+
+    def _slice_key(self, role: str) -> str | None:
+        if not self.slice_track or not self.slice_backend:
+            return None
+        return f"{self.slice_track}|{self.slice_backend}|{role}"
+
+    def ensure_budget(self) -> None:
+        """Abort before the next live call. Cache hits do not count toward the cap."""
+        with self._lock:
+            if self.max_spend_usd is not None and self.live_usd >= self.max_spend_usd:
+                raise SpendCapExceeded(
+                    f"live spend ${self.live_usd:.4f} reached --max-spend-usd {self.max_spend_usd:.2f}"
+                )
+
+    def record_hit(self, role: str, *, equiv_usd: float = 0.0) -> None:
         with self._lock:
             self.cache_hits += 1
-            bucket = self.by_role.setdefault(role, {"live_calls": 0, "cache_hits": 0, "usd": 0.0})
+            bucket = self.by_role.setdefault(role, self._empty_bucket())
             bucket["cache_hits"] = int(bucket["cache_hits"]) + 1
+            bucket["cache_hit_equiv_usd"] = float(bucket.get("cache_hit_equiv_usd") or 0.0) + float(equiv_usd or 0.0)
+            key = self._slice_key(role)
+            if key is not None:
+                slice_bucket = self.by_slice.setdefault(key, self._empty_bucket())
+                slice_bucket["cache_hits"] = int(slice_bucket["cache_hits"]) + 1
+                slice_bucket["cache_hit_equiv_usd"] = float(slice_bucket.get("cache_hit_equiv_usd") or 0.0) + float(equiv_usd or 0.0)
 
-    def record_live(self, role: str, *, prompt_tokens: int, completion_tokens: int, cost_usd: float) -> None:
+    def record_live(
+        self,
+        role: str,
+        *,
+        prompt_tokens: int,
+        completion_tokens: int,
+        cost_usd: float,
+        cached_tokens: int = 0,
+        cache_write_tokens: int = 0,
+        reasoning_tokens: int = 0,
+        served_model: str = "",
+    ) -> None:
         with self._lock:
             self.live_calls += 1
             self.live_usd += cost_usd
             self.prompt_tokens += prompt_tokens
             self.completion_tokens += completion_tokens
-            bucket = self.by_role.setdefault(role, {"live_calls": 0, "cache_hits": 0, "usd": 0.0})
+            self.cached_tokens += cached_tokens
+            self.cache_write_tokens += cache_write_tokens
+            self.reasoning_tokens += reasoning_tokens
+            if served_model:
+                self.served_models[served_model] = int(self.served_models.get(served_model, 0)) + 1
+            bucket = self.by_role.setdefault(role, self._empty_bucket())
             bucket["live_calls"] = int(bucket["live_calls"]) + 1
             bucket["usd"] = float(bucket["usd"]) + cost_usd
+            bucket["live_usd"] = float(bucket.get("live_usd") or 0.0) + cost_usd
+            bucket["live_prompt_tokens"] = int(bucket.get("live_prompt_tokens") or 0) + prompt_tokens
+            bucket["cached_tokens"] = int(bucket.get("cached_tokens") or 0) + cached_tokens
+            bucket["cache_write_tokens"] = int(bucket.get("cache_write_tokens") or 0) + cache_write_tokens
+            bucket["reasoning_tokens"] = int(bucket.get("reasoning_tokens") or 0) + reasoning_tokens
+            key = self._slice_key(role)
+            if key is not None:
+                slice_bucket = self.by_slice.setdefault(key, self._empty_bucket())
+                slice_bucket["live_calls"] = int(slice_bucket["live_calls"]) + 1
+                slice_bucket["usd"] = float(slice_bucket["usd"]) + cost_usd
+                slice_bucket["live_usd"] = float(slice_bucket.get("live_usd") or 0.0) + cost_usd
+                slice_bucket["live_prompt_tokens"] = int(slice_bucket.get("live_prompt_tokens") or 0) + prompt_tokens
+                slice_bucket["cached_tokens"] = int(slice_bucket.get("cached_tokens") or 0) + cached_tokens
+                slice_bucket["cache_write_tokens"] = int(slice_bucket.get("cache_write_tokens") or 0) + cache_write_tokens
+                slice_bucket["reasoning_tokens"] = int(slice_bucket.get("reasoning_tokens") or 0) + reasoning_tokens
+
+    def slice_snapshot(self, track: str | None = None, backend: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            track = self.slice_track if track is None else str(track)
+            backend = self.slice_backend if backend is None else str(backend)
+            prefix = f"{track}|{backend}|"
+            rows = {key: dict(val) for key, val in self.by_slice.items() if key.startswith(prefix)}
+            totals = self._empty_bucket()
+            for row in rows.values():
+                for field_name in totals:
+                    totals[field_name] = type(totals[field_name])(totals[field_name] + row.get(field_name, 0))
+            return {
+                "track": track,
+                "backend": backend,
+                "by_role": {key.split("|", 2)[-1]: dict(val) for key, val in rows.items()},
+                **totals,
+            }
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -163,9 +264,25 @@ class CostLedger:
                 "cache_hits": self.cache_hits,
                 "live_calls": self.live_calls,
                 "prompt_tokens": self.prompt_tokens,
+                "live_prompt_tokens": self.prompt_tokens,
                 "completion_tokens": self.completion_tokens,
+                "cached_tokens": self.cached_tokens,
+                "cache_write_tokens": self.cache_write_tokens,
+                "reasoning_tokens": self.reasoning_tokens,
+                "max_spend_usd": self.max_spend_usd,
+                "served_models": dict(self.served_models),
                 "by_role": {k: dict(v) for k, v in self.by_role.items()},
+                "by_slice": {k: dict(v) for k, v in self.by_slice.items()},
+                "slice": {
+                    "track": self.slice_track,
+                    "backend": self.slice_backend,
+                },
             }
+
+    def result_ledger(self) -> dict[str, Any]:
+        payload = self.snapshot()
+        payload["current_slice"] = self.slice_snapshot()
+        return payload
 
 
 LEDGER = CostLedger()

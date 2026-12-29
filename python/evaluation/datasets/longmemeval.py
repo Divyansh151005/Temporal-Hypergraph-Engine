@@ -59,6 +59,8 @@ def _item_from_row(row: dict[str, Any], index: int) -> dict[str, Any]:
         "question_type": row.get("question_type") or "",
         "unanswerable": is_abstention(qid),
         "haystack_sessions": row.get("haystack_sessions") or row.get("sessions") or [],
+        "haystack_dates": row.get("haystack_dates") or [],
+        "question_date": row.get("question_date") or "",
         "has_answer": row.get("has_answer"),
         "answer_session_ids": row.get("answer_session_ids") or [],
         "judge_template": JUDGE_TEMPLATES["abstention"] if is_abstention(qid) else JUDGE_TEMPLATES.get(row.get("question_type") or "", "lme_generic"),

@@ -54,8 +54,28 @@ def token_f1(pred: str, gold: str) -> float:
     return 2 * precision * recall / (precision + recall)
 
 
+_ABSTENTION_PHRASES = (
+    "does not mention",
+    "no information",
+    "not mentioned",
+    "cannot be answered",
+    "does not contain",
+    "not enough information",
+    "insufficient information",
+    "no mention",
+)
+
+
+def is_abstention(pred: str) -> bool:
+    normalized = normalize(pred)
+    if normalized in {"", "unknown", "unanswerable", "i dont know", "idk", "none"}:
+        return True
+    lowered = (pred or "").lower()
+    return any(phrase in lowered for phrase in _ABSTENTION_PHRASES)
+
+
 def abstention_correct(pred: str, *, unanswerable: bool) -> float:
-    abstained = normalize(pred) in {"", "unknown", "unanswerable", "i dont know", "idk", "none"}
+    abstained = is_abstention(pred)
     if unanswerable:
         return 1.0 if abstained else 0.0
     return 0.0 if abstained else 1.0

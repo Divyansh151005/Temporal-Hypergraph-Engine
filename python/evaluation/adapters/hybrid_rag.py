@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from pathlib import Path
 
 import numpy as np
-from hypergraph_client import HashingEmbedder
+
+from hypergraph_evaluation.embedder import shared_embedder
+from hypergraph_evaluation.extract.pipeline import split_text_tokens, token_count_text
 
 from .base import BackendStats, IngestReceipt, MemoryBackendAdapter, SearchHit, SearchResult, Turn
 
@@ -15,6 +18,10 @@ try:
     import faiss
 except ImportError:
     faiss = None
+
+HYBRID_CHUNK_TOKENS = 768
+HYBRID_CHUNK_OVERLAP = 64
+_FTS_TOKEN = re.compile(r"[A-Za-z0-9]+")
 
 
 def rrf(rank_lists: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
@@ -25,13 +32,21 @@ def rrf(rank_lists: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
     return sorted(scores.items(), key=lambda kv: -kv[1])
 
 
+def sanitize_fts_query(query: str, *, max_terms: int = 16) -> str:
+    """Turn a natural-language question into a safe FTS5 MATCH string."""
+    tokens = [tok for tok in _FTS_TOKEN.findall(query or "") if len(tok) > 1][:max_terms]
+    if not tokens:
+        return ""
+    return " OR ".join(f'"{tok}"' for tok in tokens)
+
+
 class HybridRagAdapter(MemoryBackendAdapter):
     name = "hybrid_rag"
     mode = "controlled"
 
     def __init__(self, *, embedding_dim: int = 256) -> None:
         self.embedding_dim = embedding_dim
-        self._embedder = HashingEmbedder(embedding_dim)
+        self._embedder = shared_embedder(embedding_dim)
         self._db: sqlite3.Connection | None = None
         self._docs: dict[str, Turn] = {}
         self._vectors: list[np.ndarray] = []
@@ -61,25 +76,42 @@ class HybridRagAdapter(MemoryBackendAdapter):
         self._ids = []
         self._index = None
         self._session_id = None
-        self._recorded_at_ns: dict[str, int] = {}
+        self._recorded_at_ns = {}
         self._stats = BackendStats(known_at_supported=False)
 
     def ingest_turn(self, turn: Turn) -> IngestReceipt:
         assert self._db is not None
         start = time.perf_counter_ns()
         recorded_at_ns = time.time_ns()
-        self._db.execute("INSERT INTO docs(id, text) VALUES (?, ?)", (turn.turn_id, turn.text))
+        pieces = split_text_tokens(
+            turn.text, max_tokens=HYBRID_CHUNK_TOKENS, overlap=HYBRID_CHUNK_OVERLAP
+        )
+        n_units = 0
+        tokens = 0
+        for i, piece in enumerate(pieces):
+            doc_id = turn.turn_id if len(pieces) == 1 else f"{turn.turn_id}-c{i}"
+            chunk = Turn(
+                turn.session_id,
+                doc_id,
+                turn.role,
+                turn.speaker,
+                piece,
+                turn.timestamp,
+                dict(turn.metadata),
+            )
+            self._db.execute("INSERT INTO docs(id, text) VALUES (?, ?)", (doc_id, piece))
+            vec = np.asarray(self._embedder.embed(piece), dtype=np.float32)
+            self._docs[doc_id] = chunk
+            self._ids.append(doc_id)
+            self._vectors.append(vec)
+            self._recorded_at_ns[doc_id] = recorded_at_ns
+            n_units += 1
+            tokens += max(1, token_count_text(piece) or len(piece.split()))
         self._db.commit()
-        vec = np.asarray(self._embedder.embed(turn.text), dtype=np.float32)
-        self._docs[turn.turn_id] = turn
-        self._ids.append(turn.turn_id)
-        self._vectors.append(vec)
-        self._recorded_at_ns[turn.turn_id] = recorded_at_ns
         self._index = None
         ns = time.perf_counter_ns() - start
-        tokens = max(1, len(turn.text.split()))
         self._stats.ingest_tokens += tokens
-        return IngestReceipt(1, tokens, 0, 0.0, ns, {"recorded_at_ns": recorded_at_ns})
+        return IngestReceipt(n_units, tokens, 0, 0.0, ns, {"recorded_at_ns": recorded_at_ns})
 
     def search(
         self,
@@ -97,14 +129,16 @@ class HybridRagAdapter(MemoryBackendAdapter):
         if scope is not None:
             allowed = {doc_id for doc_id, turn in self._docs.items() if turn.session_id == scope}
         bm25_ids: list[str] = []
-        try:
-            rows = self._db.execute(
-                "SELECT id FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
-                (query, max(top_k * 4, 10)),
-            ).fetchall()
-            bm25_ids = [r[0] for r in rows if allowed is None or r[0] in allowed]
-        except sqlite3.OperationalError:
-            bm25_ids = []
+        match = sanitize_fts_query(query)
+        if match:
+            try:
+                rows = self._db.execute(
+                    "SELECT id FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
+                    (match, max(top_k * 4, 10)),
+                ).fetchall()
+                bm25_ids = [r[0] for r in rows if allowed is None or r[0] in allowed]
+            except sqlite3.OperationalError:
+                bm25_ids = []
         dense_ids: list[str] = []
         scoped_ids = [doc_id for doc_id in self._ids if allowed is None or doc_id in allowed]
         scoped_vectors = [self._vectors[i] for i, doc_id in enumerate(self._ids) if allowed is None or doc_id in allowed]

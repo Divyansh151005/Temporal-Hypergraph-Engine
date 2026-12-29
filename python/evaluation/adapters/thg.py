@@ -16,11 +16,13 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
-from hypergraph_client import HashingEmbedder, HypergraphClient, to_f32_bytes
+import numpy as np
+from hypergraph_client import HypergraphClient, to_f32_bytes
 from hypergraph_client._proto import pb, pb_grpc
 from hypergraph_client.server import LocalServer, find_server_binary
 from hypergraph_client.types import Hyperedge, channel_options
 from hypergraph_engine_native import NativeHypergraphEngine
+from hypergraph_evaluation.embedder import shared_embedder
 
 from .base import BackendStats, IngestReceipt, MemoryBackendAdapter, SearchHit, SearchResult, Turn
 
@@ -169,7 +171,9 @@ class ThgAdapter(MemoryBackendAdapter):
         self.k_hops = k_hops
         self.bulk = bulk
         self.name = {"pyo3": "thg_pyo3", "grpc_uds": "thg_grpc_uds", "grpc_tcp": "thg_grpc_tcp"}[transport]
-        self._embedder = HashingEmbedder(embedding_dim)
+        self._embedder = shared_embedder(embedding_dim)
+        if self._embedder.dim != embedding_dim:
+            self.embedding_dim = self._embedder.dim
         self._engine: NativeHypergraphEngine | None = None
         self._client: HypergraphClient | None = None
         self._server: Any = None
@@ -233,6 +237,8 @@ class ThgAdapter(MemoryBackendAdapter):
         aliases: dict[str, str] | None = None,
         session_id: str | None = None,
     ) -> dict[str, Any]:
+        if valid_to is not None and valid_to <= valid_from:
+            valid_to = None
         vector = self._embedder.embed(text)
         start = time.perf_counter_ns()
         recorded_at_ns = time.time_ns()
@@ -320,7 +326,7 @@ class ThgAdapter(MemoryBackendAdapter):
         target = as_of if as_of is not None else int(time.time())
         vector = self._embedder.embed(query)
         qbytes = to_f32_bytes(vector)
-        seed_labels = seeds or self._link(query)
+        seed_labels = seeds or self._link_with_fallback(query)
         hops = self.k_hops if k_hops is None else k_hops
         scope = session_id if session_id is not None else self._session_id
         e2e_start = time.perf_counter_ns()
@@ -356,6 +362,9 @@ class ThgAdapter(MemoryBackendAdapter):
                             row.get("summary") or "",
                             row.get("event_type") or "",
                             participants,
+                            valid_from=row.get("valid_from"),
+                            valid_to=row.get("valid_to"),
+                            recorded_at_ns=recorded_at_ns,
                         ),
                         score=float(row.get("score") or 0.0),
                         source_ids=[row["id"]],
@@ -427,10 +436,34 @@ class ThgAdapter(MemoryBackendAdapter):
             self._server = None
         self._engine = None
 
-    def _render_hit_text(self, edge_id: str, summary: str, event_type: str, participants: list[str]) -> str:
-        """Return the engine summary. Track 5 scores this text directly."""
-        del edge_id, event_type, participants
-        return summary
+    def _render_hit_text(
+        self,
+        edge_id: str,
+        summary: str,
+        event_type: str,
+        participants: list[str],
+        *,
+        valid_from: int | None = None,
+        valid_to: int | None = None,
+        recorded_at_ns: int | None = None,
+    ) -> str:
+        """Summary first so Track 5 ``fact["text"][:40]`` scoring still matches."""
+        del edge_id
+        parts = [summary or ""]
+        extras: list[str] = []
+        if participants:
+            extras.append("participants: " + ", ".join(participants))
+        if event_type:
+            extras.append("relation: " + event_type)
+        if valid_from is not None:
+            extras.append(f"valid_from: {valid_from}")
+        if valid_to is not None:
+            extras.append(f"valid_to: {valid_to}")
+        if recorded_at_ns is not None:
+            extras.append(f"recorded_at: {recorded_at_ns}")
+        if extras:
+            parts.append(" | ".join(extras))
+        return " | ".join(p for p in parts if p)
 
     def _scope_hits(self, hits: list[SearchHit], session_id: str | None) -> list[SearchHit]:
         if not session_id:
@@ -461,6 +494,55 @@ class ThgAdapter(MemoryBackendAdapter):
                     found.append(entity_id)
                 break
         return found[:8]
+
+    def _link_with_fallback(self, query: str) -> list[str]:
+        seeds = self._link(query)
+        if len(seeds) >= 2:
+            return seeds
+        extra = self._hybrid_fallback_seeds(query)
+        for entity_id in extra:
+            if entity_id not in seeds:
+                seeds.append(entity_id)
+            if len(seeds) >= 8:
+                break
+        return seeds[:8]
+
+    def _hybrid_fallback_seeds(self, query: str) -> list[str]:
+        """BM25-style token overlap + dense cosine over aliases and live hyperedges."""
+        from .hybrid_rag import rrf
+
+        docs: list[tuple[str, str, list[str]]] = []
+        for surface, entity_id in self._aliases.items():
+            docs.append((f"alias:{surface}", surface, [entity_id]))
+        for row in self._ledger:
+            participants = [str(p) for p in (row.get("participants") or [])]
+            text = " ".join([str(row.get("text") or ""), *participants])
+            docs.append((str(row.get("id") or row.get("fact_id") or len(docs)), text, participants))
+        if not docs:
+            return []
+        q_tokens = set(normalize_surface(query).split())
+        bm25: list[tuple[str, float]] = []
+        for doc_id, text, _parts in docs:
+            tokens = normalize_surface(text).split()
+            overlap = len(q_tokens.intersection(tokens))
+            if overlap:
+                bm25.append((doc_id, overlap / max(1, len(tokens))))
+        bm25_ids = [doc_id for doc_id, _score in sorted(bm25, key=lambda kv: -kv[1])[:16]]
+        q = np.asarray(self._embedder.embed(query), dtype=np.float32)
+        dense_scores: list[tuple[str, float]] = []
+        for doc_id, text, _parts in docs:
+            vec = np.asarray(self._embedder.embed(text), dtype=np.float32)
+            dense_scores.append((doc_id, float(vec @ q)))
+        dense_ids = [doc_id for doc_id, _score in sorted(dense_scores, key=lambda kv: -kv[1])[:16]]
+        by_id = {doc_id: parts for doc_id, _text, parts in docs}
+        seeds: list[str] = []
+        for doc_id, _score in rrf([bm25_ids, dense_ids]):
+            for entity_id in by_id.get(doc_id) or []:
+                if entity_id and entity_id not in seeds:
+                    seeds.append(entity_id)
+                if len(seeds) >= 8:
+                    return seeds
+        return seeds
 
     def _bulk_rpc(self, which: str) -> None:
         assert self._client is not None
@@ -554,7 +636,15 @@ class ThgAdapter(MemoryBackendAdapter):
             participants = [p.entity_id for p in payload.participants]
             hits.append(
                 SearchHit(
-                    text=self._render_hit_text(payload.id, payload.summary, payload.event_type, participants),
+                    text=self._render_hit_text(
+                        payload.id,
+                        payload.summary,
+                        payload.event_type,
+                        participants,
+                        valid_from=boundary.valid_from_epoch if boundary.HasField("valid_from_epoch") else None,
+                        valid_to=boundary.valid_to_epoch if boundary.HasField("valid_to_epoch") else None,
+                        recorded_at_ns=int(payload.recorded_at_ns) if payload.HasField("recorded_at_ns") else None,
+                    ),
                     score=float(scores[i]) if i < len(scores) else 0.0,
                     source_ids=[payload.id],
                     valid_from=boundary.valid_from_epoch if boundary.HasField("valid_from_epoch") else None,

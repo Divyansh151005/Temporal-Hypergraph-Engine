@@ -3,9 +3,11 @@
 from pathlib import Path
 
 from hypergraph_evaluation.adapters.base import Turn
+from hypergraph_evaluation.adapters.hybrid_rag import HybridRagAdapter, sanitize_fts_query
 from hypergraph_evaluation.adapters.mock import MockBackend
 from hypergraph_evaluation.adapters.subprocess import SubprocessBackend
 from hypergraph_evaluation.adapters.thg import DEFAULT_DECAY_LAMBDA, ThgAdapter, normalize_surface
+from hypergraph_evaluation.extract.pipeline import facts_from_extraction, token_count_text
 
 
 def test_mock_batch_ingest(tmp_path: Path):
@@ -35,6 +37,24 @@ def test_thg_default_decay_matches_competitor_bench():
     assert adapter.decay_lambda == DEFAULT_DECAY_LAMBDA == 1e-6
 
 
+def test_thg_render_keeps_summary_prefix():
+    adapter = ThgAdapter()
+    text = adapter._render_hit_text(
+        "e1",
+        "Ada joined Acme as CEO in March 2020.",
+        "APPOINTMENT",
+        ["ent:ada", "ent:acme"],
+        valid_from=1,
+        valid_to=None,
+        recorded_at_ns=99,
+    )
+    assert text.startswith("Ada joined Acme as CEO in March 2020.")
+    assert "ent:ada" in text
+    assert "relation: APPOINTMENT" in text
+    assert "valid_from: 1" in text
+    assert "recorded_at: 99" in text
+
+
 def test_surface_linker_maps_vesper_llp_without_gold_ids():
     adapter = ThgAdapter()
     adapter.register_alias("Vesper LLP", "ent:vesper_llp")
@@ -42,3 +62,103 @@ def test_surface_linker_maps_vesper_llp_without_gold_ids():
     adapter.register_alias("LLP", "ent:llp")
     assert adapter._link("Before the correction, what was believed about Vesper LLP?") == ["ent:vesper_llp"]
     assert normalize_surface("Vesper LLP") == "vesper llp"
+
+
+def test_minilm_embedder_is_384d_when_requested(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+    from hypergraph_evaluation import embedder as embedder_mod
+
+    embedder_mod._LOGGED = False
+    embedder_mod._CACHED = None
+    embedder_mod._CACHED_KEY = None
+    shared = embedder_mod.shared_embedder()
+    vector = shared.embed("Ada joined Acme.")
+    assert shared.name == "all-MiniLM-L6-v2"
+    assert shared.dim == 384
+    assert vector.shape == (384,)
+
+
+def test_hybrid_rag_chunks_long_haystack_below_full_context(tmp_path: Path):
+    adapter = HybridRagAdapter()
+    adapter.reset(run_id="r", storage_dir=tmp_path)
+    haystack = " ".join(f"token{i} fillerword" for i in range(8000))
+    haystack_tokens = token_count_text(haystack)
+    adapter.ingest_turn(Turn("s", "hay", "user", "", haystack, 1, {}))
+    result = adapter.search('What is token42 about (really)?', top_k=8)
+    retrieved = token_count_text(" ".join(hit.text for hit in result.contexts))
+    assert haystack_tokens > 10000
+    assert retrieved < haystack_tokens // 4
+    assert retrieved < 8 * 900
+    adapter.close()
+
+
+def test_track3_full_context_and_hybrid_do_not_leak_across_chats(tmp_path: Path, monkeypatch):
+    import json
+
+    from hypergraph_evaluation.tracks.public import run_public_track
+
+    beam = tmp_path / "beam.json"
+    beam.write_text(json.dumps([
+        {
+            "id": "c1",
+            "turns": [{"role": "user", "content": "UNIQUE_CHAT_ONE lives in Oslo."}],
+            "questions": [{"question": "Where does chat one live?", "answer": "Oslo"}],
+        },
+        {
+            "id": "c2",
+            "turns": [{"role": "user", "content": "UNIQUE_CHAT_TWO lives in Lima."}],
+            "questions": [{"question": "Where does chat two live?", "answer": "Lima"}],
+        },
+    ]))
+    monkeypatch.setattr("hypergraph_evaluation.tracks.public._dataset_path", lambda track: beam)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    records = run_public_track(
+        track="3",
+        mode="smoke",
+        backends=["hybrid_rag", "full_context"],
+        run_dir=run_dir,
+        run_id="t3-iso",
+        skip_llm=True,
+    )
+    for rec in records:
+        assert rec["status"] == "ok"
+        rows = rec["per_query"]
+        assert len(rows) == 2
+        chat2 = rows[1]["pred"]
+        assert "UNIQUE_CHAT_TWO" in chat2
+        assert "UNIQUE_CHAT_ONE" not in chat2
+
+
+def test_point_in_time_equal_bounds_drop_valid_to():
+    turns = [Turn("s", "1", "user", "A", "Ada joined Acme.", 1_710_460_800)]
+    facts = facts_from_extraction(
+        {
+            "entities": [{"id": "e:ada", "name": "Ada"}, {"id": "e:acme", "name": "Acme"}],
+            "hyperedges": [{
+                "id": "h1",
+                "event_type": "APPOINTMENT",
+                "participants": [{"entity_id": "e:ada"}, {"entity_id": "e:acme"}],
+                "temporal_boundary": {
+                    "valid_from": "2024-03-15T00:00:00Z",
+                    "valid_to": "2024-03-15T00:00:00Z",
+                },
+                "summary": "Ada joined Acme.",
+            }],
+        },
+        turns,
+        session_id="s",
+    )
+    assert len(facts) == 1
+    assert facts[0]["valid_to"] is None
+    assert facts[0]["valid_from"] is not None
+
+
+def test_sanitize_fts_query_survives_natural_language_punctuation():
+    query = 'What happened in Fresno (CA)? "gravity" AND Newton?'
+    sanitized = sanitize_fts_query(query)
+    assert sanitized
+    assert "?" not in sanitized
+    assert "(" not in sanitized
+    adapter_query = sanitized
+    assert "OR" in adapter_query

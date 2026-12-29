@@ -9,13 +9,15 @@ from hypergraph_evaluation.adapters.mock import MockBackend
 from hypergraph_evaluation.adapters.base import Turn
 from hypergraph_evaluation.cache import (
     LEDGER,
+    SpendCapExceeded,
     llm_cache_key,
     unwrap_cache_record,
     v1_path,
     v2_path,
     write_v2,
 )
-from hypergraph_evaluation.llm import LLM, LLMConfig, LLMError
+from hypergraph_evaluation.harness.pricing import billed_completion_tokens, cost_usd, load_pricing
+from hypergraph_evaluation.llm import LLM, LLMConfig, LLMError, require_live_keys
 
 
 ADA = json.dumps({"answer": "Ada"})
@@ -99,6 +101,167 @@ def test_strict_model_rejects_failover_chain():
     b = LLMConfig(provider="xai", api_key="k", model="grok-4.7", cache_dir=None)
     with pytest.raises(LLMError, match="strict_model"):
         LLM(chain=[a, b], clients=[ChatFake(), ChatFake()], strict_model=True)
+
+
+def test_spend_cap_aborts_before_next_live_call_and_ignores_cache_hits(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path))
+    LEDGER.live_usd = 0.0
+    LEDGER.cache_hits = 0
+    LEDGER.live_calls = 0
+    LEDGER.set_max_spend(0.0)
+    llm = LLM(config=_config(tmp_path), client=ChatFake(ADA), role="answer")
+    with pytest.raises(SpendCapExceeded):
+        llm.complete_json("s", "u", "answer")
+    LEDGER.set_max_spend(8.0)
+    llm = LLM(config=_config(tmp_path), client=ChatFake(ADA), role="answer")
+    assert llm.complete_json("s", "cached", "answer") == {"answer": "Ada"}
+    LEDGER.live_usd = 8.0
+    again = LLM(config=_config(tmp_path), client=ChatFake(), role="answer")
+    assert again.complete_json("s", "cached", "answer") == {"answer": "Ada"}
+    assert LEDGER.cache_hits >= 1
+    blocked = LLM(config=_config(tmp_path), client=ChatFake(ADA), role="answer")
+    with pytest.raises(SpendCapExceeded):
+        blocked.complete_json("s", "new-live", "answer")
+    LEDGER.set_max_spend(None)
+    LEDGER.live_usd = 0.0
+
+
+def test_luna_and_haiku_request_params():
+    luna_client = ChatFake(ADA)
+    luna = LLM(config=LLMConfig(provider="openai", api_key="k", model="gpt-6-luna", cache_dir=None,
+                                base_url="https://example.invalid/v1"),
+               client=luna_client, role="answer", strict_model=True)
+    luna.complete_json("s", "u", "answer", temperature=0.0)
+    assert luna_client.calls[0]["reasoning_effort"] == "none"
+    assert luna_client.calls[0]["temperature"] == 0.0
+    assert "max_completion_tokens" in luna_client.calls[0]
+    assert "max_tokens" not in luna_client.calls[0]
+    assert luna_client.calls[0]["prompt_cache_options"] == {"mode": "explicit", "ttl": "30m"}
+    assert "prompt_cache_key" not in luna_client.calls[0]
+
+
+def test_explicit_cache_only_on_reused_prefix():
+    from hypergraph_evaluation.llm import apply_explicit_prompt_cache, full_context_answer_messages
+
+    corpus = ("cache prefix token " * 400).strip()
+    messages = full_context_answer_messages(corpus, "ping?")
+    unmarked, extra = apply_explicit_prompt_cache("gpt-6-luna", messages, reuse_prefix=False)
+    assert extra == {"prompt_cache_options": {"mode": "explicit", "ttl": "30m"}}
+    assert unmarked[1]["content"] == corpus
+    marked, extra = apply_explicit_prompt_cache("gpt-6-luna", messages, reuse_prefix=True)
+    assert extra["prompt_cache_options"] == {"mode": "explicit", "ttl": "30m"}
+    assert extra["prompt_cache_key"]
+    part = marked[1]["content"][0]
+    assert part["prompt_cache_breakpoint"] == {"mode": "explicit"}
+
+    haiku_client = ChatFake(json.dumps({"verdict": "correct"}))
+    haiku = LLM(config=LLMConfig(provider="anthropic", api_key="k", model="claude-haiku-5-5", cache_dir=None,
+                                 base_url="https://api.anthropic.com/v1/"),
+                client=haiku_client, role="judge", strict_model=True)
+    haiku.complete_json("s", "u", "judge")
+    call = haiku_client.calls[0]
+    assert "temperature" not in call
+    assert "seed" not in call
+    assert "reasoning_effort" not in call
+    assert call["response_format"]["type"] == "json_schema"
+    assert call["response_format"]["json_schema"]["strict"] is True
+
+
+def test_grok_43_always_sends_none_reasoning_effort():
+    client = ChatFake(json.dumps({"verdict": "correct"}))
+    llm = LLM(
+        config=LLMConfig(provider="xai", api_key="k", model="grok-4.3", cache_dir=None,
+                         base_url="https://api.x.ai/v1"),
+        client=client, role="judge", strict_model=True,
+    )
+    llm.complete_json("s", "u", "judge", temperature=0.0)
+    assert client.calls[0]["reasoning_effort"] == "none"
+
+
+def test_grok_420_non_reasoning_omits_reasoning_effort():
+    client = ChatFake(ADA)
+    llm = LLM(
+        config=LLMConfig(provider="xai", api_key="k", model="grok-4.20-0309-non-reasoning",
+                         cache_dir=None, base_url="https://api.x.ai/v1"),
+        client=client, role="answer", strict_model=True,
+    )
+    llm.complete_json("s", "u", "answer", temperature=0.0)
+    assert "reasoning_effort" not in client.calls[0]
+
+
+def test_require_live_keys_checks_only_passed_models(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.setenv("XAI_API_KEY", "xai-test")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
+    require_live_keys("xai:grok-4.3", "xai:grok-4.3", "groq:qwen/qwen3.8-27b")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="groq:qwen/qwen3.8-27b"):
+        require_live_keys("xai:grok-4.3", "groq:qwen/qwen3.8-27b")
+    with pytest.raises(SystemExit, match="OPENAI_API_KEY"):
+        require_live_keys("openai:gpt-6-luna")
+
+
+class XaiUsageFake(ChatFake):
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        reply = self.replies.pop(0)
+        details = type("D", (), {"reasoning_tokens": 133, "cached_tokens": 0})()
+        usage = type("U", (), {
+            "prompt_tokens": 196,
+            "completion_tokens": 2,
+            "total_tokens": 331,
+            "prompt_tokens_details": details,
+            "completion_tokens_details": details,
+        })()
+        return type("R", (), {
+            "choices": [type("M", (), {"message": type("Msg", (), {"content": reply})()})()],
+            "usage": usage,
+            "model": "grok-4.3",
+        })()
+
+
+def test_xai_reasoning_tokens_are_logged_and_billed(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path))
+    LEDGER.live_usd = 0.0
+    LEDGER.live_calls = 0
+    LEDGER.reasoning_tokens = 0
+    LEDGER.completion_tokens = 0
+    LEDGER.set_max_spend(None)
+    llm = LLM(
+        config=LLMConfig(provider="xai", api_key="k", model="grok-4.3", cache_dir=tmp_path,
+                         base_url="https://api.x.ai/v1"),
+        client=XaiUsageFake(ADA), role="answer", strict_model=True,
+    )
+    assert llm.complete_json("s", "u", "answer") == {"answer": "Ada"}
+    assert LEDGER.reasoning_tokens == 133
+    assert LEDGER.completion_tokens == 135
+    expected = cost_usd(load_pricing(), "xai:grok-4.3", 196, 135)
+    assert LEDGER.live_usd == pytest.approx(expected)
+    record = json.loads(next(tmp_path.glob("v2/*/*.json")).read_text())
+    assert record["usage"]["reasoning_tokens"] == 133
+    assert record["usage"]["billed_completion_tokens"] == 135
+    LEDGER.live_usd = 0.0
+    LEDGER.reasoning_tokens = 0
+    LEDGER.completion_tokens = 0
+
+
+def test_billed_completion_tokens_detects_xai_split_usage():
+    assert billed_completion_tokens({
+        "prompt_tokens": 196, "completion_tokens": 2, "reasoning_tokens": 133, "total_tokens": 331,
+    }) == 135
+    assert billed_completion_tokens({
+        "prompt_tokens": 10, "completion_tokens": 20, "reasoning_tokens": 8, "total_tokens": 30,
+    }) == 20
+
+
+def test_openai_billing_does_not_double_count_reasoning_tokens():
+    assert billed_completion_tokens({"prompt_tokens": 10, "completion_tokens": 20, "reasoning_tokens": 8, "total_tokens": 30}) == 20
+
+
+def test_xai_billing_adds_split_reasoning_tokens():
+    assert billed_completion_tokens({"prompt_tokens": 196, "completion_tokens": 2, "reasoning_tokens": 133, "total_tokens": 331}) == 135
 
 
 def test_mock_adapter_contract(tmp_path):

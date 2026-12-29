@@ -5,7 +5,7 @@
   "properties": {
     "answer": {
       "type": "string",
-      "description": "The entity name that answers the question, or UNKNOWN if the context does not support an answer."
+      "description": "The answer supported by the context. Extract or synthesize from supporting facts, including structured relation, participants, or summary lines. Abstain only when the context genuinely lacks the answer, preferably with a short natural reply such as \"The context does not mention this.\" UNKNOWN remains acceptable."
     }
   },
   "required": ["answer"],

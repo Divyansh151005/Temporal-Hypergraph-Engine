@@ -1,9 +1,33 @@
 """Track 5 generator determinism and scoring formulas."""
 
+import json
+from pathlib import Path
+
 from hypergraph_evaluation.datasets.locomo import gold_answer, load_locomo
 from hypergraph_evaluation.track5.generate import generate_corpus
 from hypergraph_evaluation.track5.score import score_question, summarize
-from pathlib import Path
+
+
+def test_live_retraction_extract_aligns_to_correction():
+    from hypergraph_evaluation.adapters.base import Turn
+    from hypergraph_evaluation.tracks.track5 import _align_correction_facts
+
+    turns = [
+        Turn("fintech_compliance-0", "t0", "user", "Priya Shah",
+             "Priya Shah at Northbridge Bank recorded APPROVED_TRANSFER.", 100, {}),
+        Turn("fintech_compliance-0", "t1", "user", "P. Shah",
+             "Correction: P. Shah retracted the earlier APPROVED_TRANSFER note; the CRO filed an updated record.",
+             200, {"correction": True}),
+    ]
+    facts = _align_correction_facts(
+        [
+            {"event_type": "APPROVED_TRANSFER", "text": "Priya Shah recorded an APPROVED_TRANSFER.", "valid_from": 100},
+            {"event_type": "RETRACTION", "text": "P. Shah retracted the earlier APPROVED_TRANSFER note.", "valid_from": 200},
+        ],
+        turns,
+    )
+    assert facts[0]["event_type"] == "APPROVED_TRANSFER"
+    assert facts[1]["event_type"] == "CORRECTION"
 
 
 def test_heuristic_extract_records_surface_aliases():
@@ -75,7 +99,9 @@ def test_pyo3_reset_does_not_reuse_prior_store(tmp_path):
     )
     adapter.close()
     texts = [hit.text for hit in result.contexts]
-    assert texts == ["Ada is CEO"]
+    assert texts
+    assert all(text.startswith("Ada is CEO") for text in texts)
+    assert "Ada is CEO"[:40] in texts[0]
     assert correction["id"] != first["id"] or replay["id"] != first["id"]
 
 
@@ -144,6 +170,7 @@ def test_phantom_leakage_and_stale_fact_rates():
     )
     assert clean["phantom_leaked"] == 0.0
     assert clean["correction_leaked"] == 0.0
+    assert clean["stale"] == 0.0
     assert clean["stale_fact"] == 0.0
     assert leaked["phantom_leaked"] == 1.0
     assert leaked["correction_leaked"] == 1.0
@@ -184,3 +211,31 @@ def test_locomo_category_5_is_abstention_only():
     trap_item = next(i for i in corpus["items"] if i["category"] == 5)
     assert trap_item["unanswerable"] is True
     assert trap_item["gold"] == ""
+    dated = [turn for turn in corpus["items"][0]["turns"] if (turn.get("metadata") or {}).get("session_date")]
+    assert dated
+    assert dated[0]["metadata"]["session_date"] == "2022-01-01"
+
+
+def test_locomo_smoke_covers_all_five_categories(tmp_path: Path):
+    qa = []
+    for category in range(1, 6):
+        for j in range(6):
+            row = {"question": f"q{category}-{j}", "answer": f"a{category}-{j}", "category": category}
+            if category == 5:
+                row["adversarial_answer"] = "decoy"
+            qa.append(row)
+    payload = [{
+        "sample_id": "conv-smoke",
+        "conversation": {"session_1": [{"speaker": "Ada", "dia_id": "D1", "text": "hello"}]},
+        "qa": qa,
+    }]
+    path = tmp_path / "locomo10.json"
+    path.write_text(json.dumps(payload))
+    corpus = load_locomo(path, split="smoke")
+    cats = [item["category"] for item in corpus["items"]]
+    assert corpus["n_items"] == 20
+    assert set(cats) == {1, 2, 3, 4, 5}
+    assert cats.count(5) == 4
+    trap = next(item for item in corpus["items"] if item["category"] == 5)
+    assert trap["unanswerable"] is True
+    assert trap["gold"] == ""

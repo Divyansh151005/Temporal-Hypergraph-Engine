@@ -34,6 +34,7 @@ def test_token_f1_and_em():
 
 def test_abstention_and_recall():
     assert abstention_correct("UNKNOWN", unanswerable=True) == 1.0
+    assert abstention_correct("The context does not mention this.", unanswerable=True) == 1.0
     assert abstention_correct("Ada", unanswerable=True) == 0.0
     assert recall_at_k(["a", "b", "c"], ["b", "z"], 2) == 0.5
     scores = precision_recall_f1(["f1", "f2"], ["f2", "f3"])

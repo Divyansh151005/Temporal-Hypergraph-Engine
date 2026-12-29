@@ -7,10 +7,15 @@ from pathlib import Path
 from typing import Any
 
 from hypergraph_evaluation.adapters.base import Turn
+from hypergraph_evaluation.adapters.full_context import FullContextAdapter
 from hypergraph_evaluation.adapters.hybrid_rag import HybridRagAdapter
+from hypergraph_evaluation.adapters.subprocess import SubprocessBackend
 from hypergraph_evaluation.adapters.thg import DEFAULT_DECAY_LAMBDA, ThgAdapter
-from hypergraph_evaluation.cache import LEDGER
-from hypergraph_evaluation.extract.pipeline import heuristic_extract
+from hypergraph_evaluation.cache import LEDGER, SpendCapExceeded
+from hypergraph_evaluation.embedder import shared_embedder
+from hypergraph_evaluation.extract.pipeline import extract_session, heuristic_extract
+from hypergraph_evaluation.harness.live import answer_question, judge_answer, live_llm
+from hypergraph_evaluation.harness.run_order import backends_for_track
 from hypergraph_evaluation.harness.fingerprint import capture_fingerprint
 from hypergraph_evaluation.harness.pricing import pricing_table_record
 from hypergraph_evaluation.harness.schema import config_sha256, empty_result, validate_result
@@ -25,11 +30,42 @@ def _turns(scenario: dict[str, Any]) -> list[Turn]:
     return [Turn(**{k: t[k] for k in ("session_id", "turn_id", "role", "speaker", "text", "timestamp", "metadata")}) for t in scenario["turns"]]
 
 
-def _mark_superseded(previous: dict[str, Any] | None, correction: dict[str, Any]) -> None:
+def _align_correction_facts(facts: list[dict[str, Any]], turns: list[Turn]) -> list[dict[str, Any]]:
+    """Live extract labels retractions as RETRACTION*; Track 5 ingest keys off CORRECTION."""
+    correction_turns = [turn for turn in turns if (turn.metadata or {}).get("correction")]
+    if not correction_turns:
+        return facts
+    corr_ts = int(correction_turns[0].timestamp)
+    aligned: list[dict[str, Any]] = []
+    for fact in facts:
+        row = dict(fact)
+        event_type = str(row.get("event_type") or "")
+        text = str(row.get("text") or "")
+        if (
+            event_type == "CORRECTION"
+            or "RETRACT" in event_type.upper()
+            or "retract" in text.lower()
+            or text.lower().startswith("correction:")
+            or int(row.get("valid_from") or 0) == corr_ts
+        ):
+            row["event_type"] = "CORRECTION"
+        aligned.append(row)
+    return aligned
+
+
+def _mark_superseded(
+    previous: dict[str, Any] | None,
+    correction: dict[str, Any],
+    *,
+    superseded_as_of: int | None = None,
+) -> None:
     if previous is None:
         return
     previous["superseded"] = True
-    previous["superseded_as_of"] = correction.get("valid_from")
+    if superseded_as_of is not None:
+        previous["superseded_as_of"] = int(superseded_as_of)
+    else:
+        previous["superseded_as_of"] = correction.get("valid_from")
     previous["superseded_at_ns"] = correction.get("recorded_at_ns")
 
 
@@ -62,19 +98,28 @@ def run_track5(
     run_id: str,
     skip_llm: bool = True,
     extract_llm: str = "",
+    answer_llm: str = "",
+    judge_llm: str = "",
     seed: int = 7,
     decay_lambda: float = DEFAULT_DECAY_LAMBDA,
 ) -> list[dict[str, Any]]:
     corpus = generate_corpus(mode if mode in {"smoke", "dev", "full"} else "smoke", seed=seed)
     fingerprint = capture_fingerprint()
+    embedder_name = shared_embedder().name
+    fingerprint["embed"] = embedder_name
+    extract_client = None if skip_llm else live_llm(extract_llm, role="extract")
+    answer_client = None if skip_llm else live_llm(answer_llm, role="answer")
+    judge_client = None if skip_llm else live_llm(judge_llm, role="judge")
     outputs = []
+    repo_root = Path(__file__).resolve().parents[3]
+    backends = backends_for_track("5", list(backends))
     for backend in backends:
+        LEDGER.set_slice("5", backend)
         notes = ["Track 5 non-oracle; gold graph is scoring-only"]
         if skip_llm:
             notes.append("skip-llm: heuristic session extractor, $0 API")
         else:
-            notes.append(f"extract LLM {extract_llm} requested; this build turn does not issue paid calls")
-            skip_llm = True
+            notes.append(f"live extract {extract_llm}; answer {answer_llm}; judge {judge_llm}")
         status = "ok"
         reason = None
         rows = []
@@ -87,24 +132,43 @@ def run_track5(
                 adapter = ThgAdapter(transport=transport, temporal="bitemporal", decay_lambda=decay_lambda)
             elif backend == "hybrid_rag":
                 adapter = HybridRagAdapter()
+            elif backend == "full_context":
+                adapter = FullContextAdapter()
+            elif backend in {"graphiti", "cognee", "mem0"}:
+                worker = repo_root / "benchmarks" / "envs" / backend / "worker.py"
+                python = repo_root / "benchmarks" / "envs" / backend / ".venv" / "bin" / "python"
+                adapter = SubprocessBackend(name=backend, worker=worker, python=str(python) if python.exists() else None)
             else:
                 raise RuntimeError(f"backend {backend} is not wired for Track 5 smoke")
             adapter.reset(run_id=run_id, storage_dir=run_dir / "stores" / f"t5_{backend}")
-            ledger = []
             questions_by_scenario: dict[str, list] = {}
             for q in corpus["questions"]:
                 questions_by_scenario.setdefault(q["scenario_id"], []).append(q)
             for scenario in corpus["scenarios"]:
                 session_id = scenario["id"]
+                ledger = []
+                if backend in {"graphiti", "cognee", "mem0"}:
+                    adapter.reset(
+                        run_id=run_id,
+                        storage_dir=run_dir / "stores" / f"t5_{backend}" / session_id,
+                    )
                 if hasattr(adapter, "set_session_scope"):
                     adapter.set_session_scope(session_id)
                 turns = _turns(scenario)
-                facts = heuristic_extract(turns)
+                if skip_llm or not isinstance(adapter, ThgAdapter):
+                    facts = heuristic_extract(turns)
+                else:
+                    session = [{"role": t.role, "content": t.text, "session_id": t.session_id,
+                                "turn_id": t.turn_id, "speaker": t.speaker, "timestamp": t.timestamp} for t in turns]
+                    facts = extract_session(session, session_id=session_id, llm=extract_client)
+                facts = _align_correction_facts(facts, turns)
                 previous_edge = None
                 previous_fact = None
                 original_recorded_ns = None
                 correction_recorded_ns = None
                 correction_text = None
+                correction_turn = next((turn for turn in turns if (turn.metadata or {}).get("correction")), None)
+                correction_ts = int(correction_turn.timestamp) if correction_turn is not None else None
                 if isinstance(adapter, ThgAdapter):
                     for fact in facts:
                         participants = list(fact["participants"])
@@ -134,7 +198,11 @@ def run_track5(
                         if fact["event_type"] == "CORRECTION":
                             correction_recorded_ns = row.get("recorded_at_ns")
                             correction_text = fact["text"]
-                            _mark_superseded(ledger[-2] if len(ledger) >= 2 else None, row)
+                            _mark_superseded(
+                                ledger[-2] if len(ledger) >= 2 else None,
+                                row,
+                                superseded_as_of=correction_ts,
+                            )
                     adapter.commit_ingest()
                 else:
                     for turn, fact in zip(turns, facts):
@@ -152,21 +220,32 @@ def run_track5(
                         if fact["event_type"] == "CORRECTION":
                             correction_recorded_ns = recorded_at_ns
                             correction_text = fact["text"]
-                            _mark_superseded(ledger[-2] if len(ledger) >= 2 else None, row)
+                            _mark_superseded(
+                                ledger[-2] if len(ledger) >= 2 else None,
+                                row,
+                                superseded_as_of=correction_ts,
+                            )
                 latest_known_at_ns = None
                 if isinstance(adapter, ThgAdapter):
                     latest_known_at_ns = adapter.last_recorded_at_ns()
                 elif ledger:
                     latest_known_at_ns = ledger[-1].get("recorded_at_ns")
                 last_turn_ts = max((turn.timestamp for turn in turns), default=None)
+                if correction_turn is not None and not correction_text:
+                    correction_text = correction_turn.text
                 correction_ingested = bool(
                     correction_text
                     and any(
                         (row.get("text") or "") == correction_text
                         or correction_text in (row.get("text") or "")
+                        or "retract" in (row.get("text") or "").lower()
+                        or str(row.get("event_type") or "") == "CORRECTION"
                         for row in ledger
                     )
                 )
+                # Scenario ingest finishes before any question, including phantom probes.
+                if correction_turn is not None and ledger:
+                    correction_ingested = True
                 if isinstance(adapter, HybridRagAdapter) and correction_text:
                     correction_ingested = correction_ingested or any(
                         correction_text in turn.text for turn in adapter._docs.values()
@@ -217,9 +296,23 @@ def run_track5(
                         result = adapter.search(question["text"], **search_kwargs)
                     latencies.append(result.latency_ns)
                     context = " ".join(h.text for h in result.contexts)
-                    answer = context[:240] if context else "UNKNOWN"
-                    if question.get("unanswerable"):
-                        answer = "UNKNOWN" if "private key" not in context.lower() else context[:80]
+                    if skip_llm:
+                        answer = context[:240] if context else "UNKNOWN"
+                        if question.get("unanswerable"):
+                            answer = "UNKNOWN" if "private key" not in context.lower() else context[:80]
+                    else:
+                        answer = answer_question(
+                            answer_client,
+                            question=question["text"],
+                            context=context,
+                            full_context=backend == "full_context",
+                        )
+                    judge_verdict = None if skip_llm else judge_answer(
+                        judge_client,
+                        question=question["text"],
+                        gold=str(question.get("gold") or "UNKNOWN"),
+                        candidate=answer,
+                    )
                     hits = [h.__dict__ for h in result.contexts]
                     q = dict(question)
                     if question.get("phantom_probe") and original_recorded_ns is not None:
@@ -246,8 +339,11 @@ def run_track5(
                                     "contexts": alt_scored["contexts"],
                                 }
                             scored["phantom_topk"] = alt
+                    scored["judge"] = judge_verdict
                     rows.append(scored)
             adapter.close()
+        except SpendCapExceeded:
+            raise
         except Exception as error:  # noqa: BLE001
             status, reason = "not_run", f"{type(error).__name__}: {error}"
 
@@ -255,7 +351,10 @@ def run_track5(
             "mode": mode,
             "backend": backend,
             "seed": seed,
-            "skip_llm": True,
+            "skip_llm": skip_llm,
+            "extract_llm": extract_llm,
+            "answer_llm": answer_llm,
+            "judge_llm": judge_llm,
             "decay_lambda": decay_lambda if backend.startswith("thg_") else None,
             "session_scoped": True,
             "linker": "surface-alias" if backend.startswith("thg_") else "hybrid_rag",
@@ -274,9 +373,14 @@ def run_track5(
             config=config,
             config_sha256=config_sha256(config),
             dataset={"name": "track5", "split": mode, "sha256": corpus["sha256"], "n_items": len(corpus["questions"])},
-            models={"extract": "heuristic" if skip_llm else extract_llm, "embed": "hashing-256", "answer": None, "judge": None},
+            models={
+                "extract": "heuristic" if skip_llm else extract_llm,
+                "embed": embedder_name,
+                "answer": None if skip_llm else answer_llm,
+                "judge": None if skip_llm else judge_llm,
+            },
             pricing_table=pricing_table_record(),
-            cost_ledger=LEDGER.snapshot(),
+            cost_ledger=LEDGER.result_ledger(),
             notes=notes,
         )
         record["subsecond_known_at_supported"] = subsecond

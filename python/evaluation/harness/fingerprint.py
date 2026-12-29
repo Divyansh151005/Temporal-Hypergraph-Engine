@@ -58,6 +58,13 @@ def capture_fingerprint(*, require_git_sha: bool = True) -> dict[str, Any]:
             packages[name] = getattr(mod, "__version__", "present")
         except ImportError:
             packages[name] = ""
+    embed = "hashing-256"
+    try:
+        from hypergraph_evaluation.embedder import shared_embedder
+
+        embed = shared_embedder().name
+    except Exception:
+        embed = os.getenv("EMBEDDING_MODEL") or "hashing-256"
     return {
         "cpu": _run("sysctl", "-n", "machdep.cpu.brand_string") or platform.processor(),
         "gpu": gpu,
@@ -67,6 +74,7 @@ def capture_fingerprint(*, require_git_sha: bool = True) -> dict[str, Any]:
         "rustc": rustc,
         "engine": engine,
         "packages": packages,
+        "embed": embed,
         "git_sha": sha,
         "git_dirty": dirty,
         "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

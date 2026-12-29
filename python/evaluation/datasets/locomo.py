@@ -17,6 +17,31 @@ CATEGORY_NAMES = {
     4: "single-hop",
     5: "adversarial",
 }
+SMOKE_QA_CAP = 20
+SMOKE_CATEGORIES = (1, 2, 3, 4, 5)
+
+
+def stratified_smoke_qa(qa_list: list[dict[str, Any]], *, cap: int = SMOKE_QA_CAP) -> list[tuple[int, dict[str, Any]]]:
+    """Cover all five LoCoMo categories, including Category 5 abstention items."""
+    by_cat: dict[int, list[tuple[int, dict[str, Any]]]] = {cat: [] for cat in SMOKE_CATEGORIES}
+    other: list[tuple[int, dict[str, Any]]] = []
+    for index, qa in enumerate(qa_list):
+        category = int(qa.get("category") or 0)
+        if category in by_cat:
+            by_cat[category].append((index, qa))
+        else:
+            other.append((index, qa))
+    per_category = max(1, cap // len(SMOKE_CATEGORIES))
+    chosen: list[tuple[int, dict[str, Any]]] = []
+    leftover: list[tuple[int, dict[str, Any]]] = []
+    for category in SMOKE_CATEGORIES:
+        chosen.extend(by_cat[category][:per_category])
+        leftover.extend(by_cat[category][per_category:])
+    leftover.extend(other)
+    if len(chosen) < cap:
+        chosen.extend(leftover[: cap - len(chosen)])
+    chosen.sort(key=lambda row: row[0])
+    return chosen[:cap]
 
 
 def gold_answer(qa: dict[str, Any]) -> tuple[str, bool]:
@@ -46,8 +71,10 @@ def load_locomo(path: Path, *, split: str = "smoke") -> dict[str, Any]:
             keys = sorted(k for k in sessions if k.startswith("session_") and not k.endswith("date_time"))
             ts = 0
             for key in keys:
+                session_date = sessions.get(f"{key}_date_time") or ""
                 for turn in sessions[key]:
                     ts += 1
+                    metadata = {"session_date": str(session_date)} if session_date else {}
                     turns.append({
                         "session_id": f"{conv_id}-{key}",
                         "turn_id": str(turn.get("dia_id") or f"{key}-{ts}"),
@@ -55,12 +82,13 @@ def load_locomo(path: Path, *, split: str = "smoke") -> dict[str, Any]:
                         "speaker": turn.get("speaker") or "",
                         "text": turn.get("text") or turn.get("compressed_text") or "",
                         "timestamp": ts,
-                        "metadata": {},
+                        "metadata": metadata,
                     })
         qa_list = conv.get("qa") or []
+        indexed = list(enumerate(qa_list))
         if split == "smoke":
-            qa_list = qa_list[:20]
-        for i, qa in enumerate(qa_list):
+            indexed = stratified_smoke_qa(qa_list)
+        for i, qa in indexed:
             gold, unanswerable = gold_answer(qa)
             items.append({
                 "id": f"{conv_id}-{i}",

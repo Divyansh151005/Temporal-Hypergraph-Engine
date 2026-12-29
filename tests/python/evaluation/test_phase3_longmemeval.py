@@ -87,6 +87,32 @@ def test_cached_lme_dev_split_is_100_when_downloaded():
     }
 
 
+def test_luna_cache_write_tokens_are_billed_once():
+    pricing = load_pricing()
+    ordinary = cost_usd(pricing, "openai:gpt-6-luna", 1000, 0)
+    written = cost_usd(pricing, "openai:gpt-6-luna", 1000, 0, cache_write_tokens=1000)
+    cached = cost_usd(pricing, "openai:gpt-6-luna", 1000, 0, cached_prompt_tokens=1000)
+    mixed = cost_usd(
+        pricing, "openai:gpt-6-luna", 1000, 0, cached_prompt_tokens=400, cache_write_tokens=600
+    )
+    ttl = cost_usd(
+        pricing,
+        "openai:gpt-6-luna",
+        1000,
+        0,
+        cache_write_tokens=1000,
+        ttl_30m_tokens=1000,
+        ttl_12h_tokens=0,
+    )
+    assert written == pytest.approx(ordinary * 1.25)
+    assert cached < ordinary
+    assert mixed == pytest.approx(
+        cost_usd(pricing, "openai:gpt-6-luna", 400, 0, cached_prompt_tokens=400)
+        + cost_usd(pricing, "openai:gpt-6-luna", 600, 0, cache_write_tokens=600)
+    )
+    assert ttl == pytest.approx(written)
+
+
 def test_luna_cost_applies_long_context_and_batch():
     pricing = load_pricing()
     short = cost_usd(pricing, "openai:gpt-6-luna", 1000, 100)
@@ -95,6 +121,18 @@ def test_luna_cost_applies_long_context_and_batch():
     assert short == pytest.approx((1000 * 0.10 + 100 * 0.50) / 1_000_000)
     assert long == pytest.approx((272001 * 0.20 + 100 * 0.75) / 1_000_000)
     assert batch == pytest.approx(short * 0.5)
+
+
+def test_grok_43_cost_applies_inclusive_200k_and_batch():
+    pricing = load_pricing()
+    short = cost_usd(pricing, "xai:grok-4.3", 1000, 100)
+    at_threshold = cost_usd(pricing, "xai:grok-4.3", 200000, 100)
+    batch = cost_usd(pricing, "xai:grok-4.3", 1000, 100, batch=True)
+    cached = cost_usd(pricing, "xai:grok-4.3", 1000, 100, cached_prompt_tokens=1000)
+    assert short == pytest.approx((1000 * 1.25 + 100 * 2.50) / 1_000_000)
+    assert at_threshold == pytest.approx((200000 * 2.50 + 100 * 5.00) / 1_000_000)
+    assert batch == pytest.approx(short * 0.8)
+    assert cached == pytest.approx((1000 * 0.20 + 100 * 2.50) / 1_000_000)
 
 
 def test_haiku_cost_applies_100k_threshold_and_batch():
@@ -113,6 +151,7 @@ def test_estimate_uses_luna_and_bills_haiku_judge():
         backends=["thg_pyo3"],
         mode="smoke",
         model="openai:gpt-6-luna",
+        judge_model="anthropic:claude-haiku-5-5",
     )
     row = payload["rows"][0]
     assert payload["model"] == "openai:gpt-6-luna"
@@ -126,7 +165,9 @@ def test_estimate_uses_luna_and_bills_haiku_judge():
     corpus = collect_track_corpus("5", "smoke")
     assert corpus["n_questions"] == row["answer_calls"]
     assert "breakdown" in payload
-    assert payload["breakdown"]["5"]["extract"]["usd"] == pytest.approx(row["extract_usd"], abs=1e-4)
+    extract_usd = sum(item["extract_usd"] for item in payload["rows"] if item["backend"].startswith("thg_"))
+    assert payload["breakdown"]["5"]["extract"]["usd"] == pytest.approx(extract_usd, abs=1e-4)
+    assert any(item["backend"] == "thg_grpc_tcp" for item in payload["rows"])
 
 
 def test_extract_cost_on_one_million_luna_tokens():
@@ -136,6 +177,7 @@ def test_extract_cost_on_one_million_luna_tokens():
         backends=["thg_pyo3", "hybrid_rag"],
         mode="smoke",
         model="openai:gpt-6-luna",
+        judge_model="anthropic:claude-haiku-5-5",
         texts=["synthetic"],
         extract_unit_tokens=units,
         n_questions=2,
@@ -190,6 +232,21 @@ def test_extract_cost_scales_with_unique_corpus_not_questions():
 
     assert extract_usd(units_more_q) == pytest.approx(extract_usd(units_one))
     assert extract_usd(units_two) == pytest.approx(extract_usd(units_one) * 2, rel=1e-3)
+
+
+def test_extract_chunks_never_exceed_16k_and_keep_overlap():
+    from hypergraph_evaluation.adapters.base import Turn
+    from hypergraph_evaluation.extract.pipeline import MAX_EXTRACT_TOKENS, chunk_token_counts, chunk_turns, token_count_text
+
+    text = ("session boundary token " * 4000).strip()
+    turns = [Turn("s", f"t{i}", "user", "", text, i, {}) for i in range(3)]
+    chunks = chunk_turns(turns)
+    assert len(chunks) > 1
+    for chunk in chunks:
+        assert sum(token_count_text(t.text) for t in chunk) <= MAX_EXTRACT_TOKENS
+    counts = chunk_token_counts(40_000)
+    assert all(n <= MAX_EXTRACT_TOKENS for n in counts)
+    assert sum(counts) > 40_000  # overlap re-bills a small prefix
 
 
 def test_session_extract_cache_reuses_role_content_hash():

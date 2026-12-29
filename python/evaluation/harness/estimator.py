@@ -16,11 +16,13 @@ EVAL_ROOT = Path(__file__).resolve().parents[1]
 if str(EVAL_ROOT) not in sys.path:
     sys.path.insert(0, str(EVAL_ROOT))
 
+from hypergraph_evaluation.extract.pipeline import MAX_EXTRACT_TOKENS, chunk_token_counts
+
 # Last measured Kaggle 10M ingest: 3.21 GiB RSS / 10e6 edges ≈ 345 bytes/edge.
 # Source: results/extreme_scale (v2.0.0 run). Used only as a RAM envelope.
 BYTES_PER_EDGE_MEASURED = 345
 LAST_SMOKE_TRACK6_SECS = 8.0
-DEFAULT_JUDGE_MODEL = "anthropic:claude-haiku-5-5"
+DEFAULT_JUDGE_MODEL = "xai:grok-4.3"
 LUNA_LONG_CONTEXT = 272_000
 ANSWER_IN_PER_Q = 800
 ANSWER_OUT_PER_Q = 64
@@ -62,7 +64,14 @@ def _flatten_text(value: Any) -> list[str]:
         return [value] if value else []
     if isinstance(value, dict):
         texts: list[str] = []
-        for key in ("text", "content", "question", "answer", "gold"):
+        text_bits = _flatten_text(value["text"]) if "text" in value else []
+        content_bits = _flatten_text(value["content"]) if "content" in value else []
+        if text_bits and content_bits and text_bits == content_bits:
+            texts.extend(text_bits)
+        else:
+            texts.extend(text_bits)
+            texts.extend(content_bits)
+        for key in ("question", "answer", "gold"):
             if key in value:
                 texts.extend(_flatten_text(value[key]))
         if texts:
@@ -103,7 +112,11 @@ def extract_units_from_items(track: str, items: list[dict[str, Any]]) -> list[in
             key = _blob_hash(bits)
             if key not in seen_ctx:
                 seen_ctx[key] = _token_count(bits)
-        return list(seen_ctx.values())
+        units = list(seen_ctx.values())
+        chunked: list[int] = []
+        for unit in units:
+            chunked.extend(chunk_token_counts(unit) if unit > MAX_EXTRACT_TOKENS else [unit])
+        return chunked
     if track == "5":
         units = []
         for item in items:
@@ -119,6 +132,11 @@ def extract_units_from_items(track: str, items: list[dict[str, Any]]) -> list[in
         seen_ids.add(key)
         bits = _flatten_text(item.get("turns")) + _flatten_text(item.get("context"))
         units.append(_token_count(bits) if bits else 0)
+    if track in {"3", "4"}:
+        chunked: list[int] = []
+        for unit in units:
+            chunked.extend(chunk_token_counts(unit) if unit > MAX_EXTRACT_TOKENS else [unit])
+        return chunked
     return units
 
 
@@ -190,6 +208,23 @@ def collect_track_corpus(track: str, mode: str) -> dict[str, Any]:
         payload["session_dedup"] = session_dedup_stats(path)
         payload["split_unique_sessions"] = len(extract_unit_tokens)
         payload["split_unique_session_tokens"] = sum(extract_unit_tokens)
+        item_tokens = []
+        for item in items:
+            bits = _flatten_text(item.get("haystack_sessions") or item.get("sessions"))
+            item_tokens.append(_token_count(bits) if bits else 0)
+        payload["full_context_item_tokens"] = item_tokens
+    if track == "3":
+        chat_tokens: dict[str, int] = {}
+        item_tokens = []
+        for item in items:
+            bits = _flatten_text(item.get("turns"))
+            tok = _token_count(bits) if bits else 0
+            chat_id = str(item.get("chat_id") or item.get("id") or "")
+            chat_tokens.setdefault(chat_id, tok)
+            item_tokens.append(chat_tokens[chat_id])
+        payload["full_context_item_tokens"] = item_tokens
+        payload["beam_chat_tokens"] = chat_tokens
+        payload["beam_chat_gt_272k"] = {cid: tok > 272_000 for cid, tok in chat_tokens.items()}
     return payload
 
 
@@ -201,7 +236,9 @@ def _bill_units(pricing: dict[str, Any], model: str, units: list[tuple[int, int]
     for prompt, completion in units:
         usd += cost_usd(pricing, model, prompt, completion)
         usd_batch += cost_usd(pricing, model, prompt, completion, batch=True)
-        if threshold and prompt > threshold:
+        inclusive = bool(((pricing.get("models") or {}).get(model) or {}).get("long_context_inclusive"))
+        over = prompt >= threshold if inclusive else prompt > threshold
+        if threshold and over:
             long_calls += 1
         elif prompt > LUNA_LONG_CONTEXT:
             long_calls += 1
@@ -245,6 +282,9 @@ def estimate(
     corpora = {}
     breakdown: dict[str, dict[str, dict[str, Any]]] = {}
     for track in tracks:
+        from hypergraph_evaluation.harness.run_order import backends_for_track
+
+        track_backends = backends_for_track(track, backends)
         card = TRACK_CARDINALITY.get(track, {}).get(mode, {})
         corpus = None if texts is not None else collect_track_corpus(track, mode)
         if corpus is not None:
@@ -288,9 +328,9 @@ def estimate(
         extract_out = sum(int(unit * EXTRACT_OUT_RATIO) for unit in extract_units)
         total_corpus_tokens += input_tokens
         track_roles = {role: _empty_role() for role in ("extract", "answer", "judge")}
-        extracting = [b for b in backends if b in EXTRACTING_BACKENDS]
-        answering = list(backends)
-        for backend in backends:
+        extracting = [b for b in track_backends if b in EXTRACTING_BACKENDS]
+        answering = list(track_backends)
+        for backend in track_backends:
             llm = (not skip_llm) and track not in NO_LLM_TRACKS
             extract_calls = len(extract_units) if llm and backend in EXTRACTING_BACKENDS else 0
             answer_calls = questions if llm else 0
@@ -303,6 +343,7 @@ def estimate(
             extract_long = 0
             answer_usd = 0.0
             answer_usd_batch = 0.0
+            answer_units: list[tuple[int, int]] = []
             judge_usd = 0.0
             judge_usd_batch = 0.0
             billed_extract_in = 0
@@ -316,11 +357,25 @@ def estimate(
                 usd_batch += extract_usd_batch
                 token_total += billed_extract_in + billed_extract_out
             if answer_calls:
-                answer_units = [(ANSWER_IN_PER_Q, ANSWER_OUT_PER_Q)] * answer_calls
+                answer_in_each = ANSWER_IN_PER_Q
+                item_haystacks = list((corpus or {}).get("full_context_item_tokens") or [])
+                if backend == "full_context" and track in {"2", "3"} and item_haystacks:
+                    # Track 2: each question has its own haystack. Track 3: each question sees only its chat.
+                    answer_units = [(max(tok, 1) + 32, ANSWER_OUT_PER_Q) for tok in item_haystacks[:answer_calls]]
+                    if len(answer_units) < answer_calls:
+                        answer_units.extend(
+                            [(max(item_haystacks[-1], 1) + 32, ANSWER_OUT_PER_Q)] * (answer_calls - len(answer_units))
+                        )
+                    answer_in_each = int(sum(unit[0] for unit in answer_units) / max(1, len(answer_units)))
+                else:
+                    if backend == "full_context":
+                        # Full-context answers send the static corpus prefix, not an 800-token retrieval pack.
+                        answer_in_each = max(input_tokens, 1) + 32
+                    answer_units = [(answer_in_each, ANSWER_OUT_PER_Q)] * answer_calls
                 answer_usd, answer_usd_batch, _answer_long = _bill_units(pricing, model, answer_units)
                 usd += answer_usd
                 usd_batch += answer_usd_batch
-                token_total += answer_calls * (ANSWER_IN_PER_Q + ANSWER_OUT_PER_Q)
+                token_total += sum(prompt + completion for prompt, completion in answer_units)
             if judge_calls:
                 judge_units = [(JUDGE_IN_PER_Q, JUDGE_OUT_PER_Q)] * judge_calls
                 judge_usd, judge_usd_batch, _judge_long = _bill_units(pricing, judge_model, judge_units)
@@ -347,7 +402,9 @@ def estimate(
                 "extract_input_tokens_estimate": billed_extract_in,
                 "extract_output_tokens_estimate": billed_extract_out,
                 "extract_gt_272k": extract_long,
-                "answer_input_tokens_estimate": answer_calls * ANSWER_IN_PER_Q,
+                "answer_input_tokens_estimate": (
+                    sum(unit[0] for unit in answer_units) if answer_calls else 0
+                ),
                 "answer_output_tokens_estimate": answer_calls * ANSWER_OUT_PER_Q,
                 "judge_input_tokens_estimate": judge_calls * JUDGE_IN_PER_Q,
                 "judge_output_tokens_estimate": judge_calls * JUDGE_OUT_PER_Q,
@@ -376,7 +433,7 @@ def estimate(
                 bucket = track_roles["answer"]
                 bucket["backend_count"] = len(answering)
                 bucket["calls"] += answer_calls
-                bucket["input_tokens"] += answer_calls * ANSWER_IN_PER_Q
+                bucket["input_tokens"] += answer_calls * answer_in_each
                 bucket["output_tokens"] += answer_calls * ANSWER_OUT_PER_Q
                 bucket["usd"] += answer_usd
                 bucket["usd_batch"] += answer_usd_batch
@@ -394,7 +451,7 @@ def estimate(
             total_answer += answer_calls
             total_judge += judge_calls
             total_tokens += token_total
-            if backend == backends[0]:
+            if backend == track_backends[0]:
                 total_ram += ram_bytes
         breakdown[track] = {
             role: {
@@ -428,9 +485,13 @@ def estimate(
             "Token counts come from a local tiktoken o200k_base pass over downloaded or generated corpora.",
             "Call counts and USD totals assume every listed backend is run.",
             "Extract units are unique conversations, LongMemEval sessions, or shared contexts; repeated questions do not re-bill the same corpus.",
-            "Extract/answer USD uses openai:gpt-6-luna Standard rates; Batch is 50% of Standard.",
-            "Judge USD uses anthropic:claude-haiku-5-5. Override the live judge with JUDGE_LLM=groq:... or a local vLLM openai:... endpoint.",
-            "Prompts above 272K input tokens use gpt-6-luna long-context multipliers; Haiku prompts above 100K use 5x rates.",
+            "Tracks 3 and 4 extract units above 16K tokens are billed as overlapping chunks.",
+            "full_context answer input uses corpus tokens rather than the 800-token retrieval assumption.",
+            "Prompt-cache hits are billed at the cached-read rate when usage.cached_tokens is present.",
+            f"Extract/answer USD uses {model} Standard rates from the dated pricing table.",
+            f"Judge USD uses {judge_model}. Headline tables keep extract/answer on OpenAI and judge on xAI.",
+            "xAI prompts at or above 200K input tokens use 2x rates; gpt-6-luna prompts above 272K use 2x input and 1.5x output.",
+            "Live gpt-6-luna and grok-4.3 calls send reasoning_effort=none. Estimates bill visible output only; live --max-spend-usd counts completion_tokens plus reasoning_tokens.",
             "RAM uses bytes/edge from the last measured Kaggle 10M ingest metadata, or 4 bytes per corpus token.",
             "Wall-clock is last smoke timing times a scale factor; labeled estimate.",
             "Re-verify pricing before any paid run.",

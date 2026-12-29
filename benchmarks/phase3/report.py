@@ -38,6 +38,23 @@ def fmt_phantom(metrics: dict[str, Any], key: str) -> str:
     return fmt_ci(metrics.get(key))
 
 
+TRACK2_FULL_CONTEXT_NOTE = (
+    "Track 2 full_context is not_run: gpt-6-luna max input is 922,000 tokens; "
+    "the measured request was 1,007,798 tokens and failed with context_length_exceeded "
+    "(1,007,798 > 922,000). Stage A concatenated successive LongMemEval haystacks into "
+    "one growing prompt, so the request exceeded a single ~101K-token item."
+)
+
+
+def _is_track2_full_context_limit(rec: dict[str, Any]) -> bool:
+    if str(rec.get("track")) != "2" or rec.get("backend") != "full_context":
+        return False
+    blob = " ".join(str(part) for part in (rec.get("notes") or []))
+    return rec.get("status") == "not_run" and (
+        "1007798" in blob or "1,007,798" in blob or "context_length_exceeded" in blob or "922000" in blob
+    )
+
+
 def render(records: list[dict[str, Any]], source: Path) -> str:
     lines = [
         "# Phase 3 Benchmark Report",
@@ -51,7 +68,10 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
     for rec in records:
         metrics = rec.get("metrics") or {}
         if rec.get("status") == "not_run":
-            cell = "not_run: " + "; ".join(rec.get("notes") or [])[:80]
+            if _is_track2_full_context_limit(rec):
+                cell = "not_run: 1,007,798 > 922,000 Luna max input tokens"
+            else:
+                cell = "not_run: " + "; ".join(rec.get("notes") or [])[:80]
         elif "f1" in metrics:
             cell = "F1 " + fmt_ci(metrics["f1"])
             if rec.get("track") == "6" and "jaccard_vs_networkx_temporal" in metrics:
@@ -125,6 +145,8 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
     lines.append("- Track 5 `mean_context_tokens` counts retrieved context with tiktoken `o200k_base`.")
     lines.append("- Competitor scores are omitted unless that backend actually ran.")
     lines.append("- Pricing tables must be re-verified before any paid run.")
+    if any(_is_track2_full_context_limit(rec) for rec in records):
+        lines.append(f"- {TRACK2_FULL_CONTEXT_NOTE}")
     return "\n".join(lines) + "\n"
 
 

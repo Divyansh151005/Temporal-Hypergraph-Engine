@@ -17,7 +17,7 @@ from hypergraph_evaluation.llm import (
     retry_after,
 )
 
-KEY_VARS = ("XAI_API_KEY", "GROQ_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY", "LLM_BASE_URL", "LLM_PROVIDER",
+KEY_VARS = ("XAI_API_KEY", "GROK_API_KEY", "GROQ_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_BASE_URL", "LLM_PROVIDER",
             "LLM_MODEL", *ROLE_ENV.values())
 REQUEST = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
 
@@ -77,10 +77,9 @@ def test_parse_chain():
 
 
 def test_default_chains():
-    assert DEFAULT_CHAINS["extract"] == DEFAULT_CHAINS["generator"] == "xai:grok-4.7,groq:qwen/qwen3.8-27b"
-    assert DEFAULT_CHAINS["answer"] == DEFAULT_CHAINS["judge"] == (
-        "groq:qwen/qwen3.8-27b,xai:grok-4.7"
-    )
+    assert DEFAULT_CHAINS["generator"] == "xai:grok-4.7,groq:qwen/qwen3.8-27b"
+    assert DEFAULT_CHAINS["extract"] == DEFAULT_CHAINS["answer"] == "openai:gpt-6-luna"
+    assert DEFAULT_CHAINS["judge"] == "xai:grok-4.3"
 
 
 def test_retry_after_formats():
@@ -94,18 +93,18 @@ def test_retry_after_formats():
 
 def test_role_chains_skip_providers_without_keys(monkeypatch, caplog):
     monkeypatch.setenv("GROQ_API_KEY", "q")
-    chain = LLMConfig.chain_for_role("extract")
+    chain = LLMConfig.chain_for_role("generator")
     assert [c.label for c in chain] == ["groq:qwen/qwen3.8-27b"]
     assert chain[0].base_url == "https://api.groq.com/openai/v1" and chain[0].api_key == "q"
     assert "xai:grok-4.7" in caplog.text
 
     monkeypatch.setenv("XAI_API_KEY", "x")
+    monkeypatch.setenv("OPENAI_API_KEY", "o")
     chain = LLMConfig.chain_for_role("generator")
     assert [c.label for c in chain] == ["xai:grok-4.7", "groq:qwen/qwen3.8-27b"]
     assert chain[0].base_url == "https://api.x.ai/v1" and chain[0].api_key == "x"
-    assert [c.label for c in LLMConfig.chain_for_role("judge")] == [
-        "groq:qwen/qwen3.8-27b", "xai:grok-4.7",
-    ]
+    assert [c.label for c in LLMConfig.chain_for_role("extract")] == ["openai:gpt-6-luna"]
+    assert [c.label for c in LLMConfig.chain_for_role("judge")] == ["xai:grok-4.3"]
 
     monkeypatch.setenv("ANSWER_LLM", "xai:grok-4.6")
     assert [c.label for c in LLMConfig.chain_for_role("answer")] == ["xai:grok-4.6"]
@@ -234,9 +233,10 @@ def test_cache_is_shared_across_chain_members(tmp_path):
 def test_for_role_builds_real_clients(monkeypatch):
     monkeypatch.setenv("XAI_API_KEY", "x")
     monkeypatch.setenv("GROQ_API_KEY", "q")
+    monkeypatch.setenv("OPENAI_API_KEY", "o")
     extract = LLM.for_role("extract")
-    assert extract.label == "xai:grok-4.7,groq:qwen/qwen3.8-27b"
-    grok, qwen = (b.client for b in extract._backends)
-    assert str(grok.base_url).startswith("https://api.x.ai/v1") and grok.api_key == "x"
-    assert str(qwen.base_url).startswith("https://api.groq.com/openai/v1") and qwen.api_key == "q"
-    assert LLM.for_role("answer").label == "groq:qwen/qwen3.8-27b,xai:grok-4.7"
+    assert extract.label == "openai:gpt-6-luna"
+    luna = extract._backends[0].client
+    assert str(luna.base_url).startswith("https://api.openai.com/v1") and luna.api_key == "o"
+    assert LLM.for_role("answer").label == "openai:gpt-6-luna"
+    assert LLM.for_role("judge").label == "xai:grok-4.3"

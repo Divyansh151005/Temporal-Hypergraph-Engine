@@ -61,7 +61,14 @@ def score_question(question: dict[str, Any], answer: str, hits: list[dict[str, A
         if fact.get("text") and fact["text"][:40] in context:
             mentioned.append(fact.get("fact_id") or fact.get("id"))
     gold_ids = question.get("gold_ids") or []
-    stale_ids = [f.get("fact_id") for f in ledger if f.get("superseded")]
+    as_of = question.get("as_of")
+    stale_ids = []
+    for fact in ledger:
+        if not fact.get("superseded"):
+            continue
+        superseded_as_of = fact.get("superseded_as_of")
+        if as_of is None or superseded_as_of is None or int(as_of) >= int(superseded_as_of):
+            stale_ids.append(fact.get("fact_id"))
     recorded = [h.get("recorded_at_ns") for h in hits]
     known_at_ns = question.get("known_at_ns")
     units = [h.get("participants") or h.get("text", "").split() for h in hits]

@@ -2,10 +2,12 @@
 
 Providers (all through the OpenAI SDK; strict ``json_schema``, falling back to JSON mode):
 
-    xai         https://api.x.ai/v1 (Grok); key: XAI_API_KEY
+    xai         https://api.x.ai/v1 (Grok); key: XAI_API_KEY (or GROK_API_KEY)
     groq        https://api.groq.com/openai/v1; key: GROQ_API_KEY
     openai      any OpenAI-compatible server (OpenAI, Ollama, vLLM)
                 key: LLM_API_KEY (or OPENAI_API_KEY); base URL: LLM_BASE_URL
+    anthropic   https://api.anthropic.com/v1/ (OpenAI-compat Chat Completions);
+                key: ANTHROPIC_API_KEY
 
 Each pipeline role has a provider chain of ``provider:model`` entries, tried in
 order (see ``DEFAULT_CHAINS``); override with GENERATOR_LLM, EXTRACT_LLM,
@@ -42,6 +44,7 @@ from typing_extensions import assert_never
 
 from .cache import (
     LEDGER,
+    SpendCapExceeded,
     cache_dir_from_env,
     llm_cache_key,
     prompt_hash as hash_prompt,
@@ -52,24 +55,26 @@ from .cache import (
     v2_path,
     write_v2,
 )
-from .harness.pricing import cost_usd, load_pricing
+from .harness.pricing import billed_completion_tokens, cost_usd, load_pricing
 from .schema import errors as schema_errors
 from .schema import load as load_schema
 
 log = logging.getLogger(__name__)
 
-Provider = Literal["xai", "groq", "openai"]
-PROVIDERS: tuple[Provider, ...] = ("xai", "groq", "openai")
+Provider = Literal["xai", "groq", "openai", "anthropic"]
+PROVIDERS: tuple[Provider, ...] = ("xai", "groq", "openai", "anthropic")
 Role = Literal["generator", "extract", "answer", "judge"]
 ROLES: tuple[Role, ...] = ("generator", "extract", "answer", "judge")
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 XAI_BASE_URL = "https://api.x.ai/v1"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1/"
 DEFAULT_MODELS: dict[Provider, str] = {
     "xai": "grok-4.7",
     "groq": "qwen/qwen3.8-27b",
     "openai": "gpt-6-luna",
+    "anthropic": "claude-haiku-5-5",
 }
 DEFAULT_MODEL = DEFAULT_MODELS["openai"]
 ROLE_ENV: dict[Role, str] = {
@@ -80,11 +85,10 @@ ROLE_ENV: dict[Role, str] = {
 }
 DEFAULT_CHAINS: dict[Role, str] = {
     "generator": "xai:grok-4.7,groq:qwen/qwen3.8-27b",
-    "extract": "xai:grok-4.7,groq:qwen/qwen3.8-27b",
-    "answer": "groq:qwen/qwen3.8-27b,xai:grok-4.7",
-    # Estimate bills anthropic:claude-haiku-5-5. Live runs keep Groq, with xAI fallback.
-    # JUDGE_LLM=openai:<local-model> plus LLM_BASE_URL uses a local vLLM server.
-    "judge": "groq:qwen/qwen3.8-27b,xai:grok-4.7",
+    "extract": "openai:gpt-6-luna",
+    "answer": "openai:gpt-6-luna",
+    # Phase 3 headline judge is cross-family: OpenAI answers, xAI judge.
+    "judge": "xai:grok-4.3",
 }
 
 # A 429 asking to wait longer than this is treated as quota exhaustion and fails over.
@@ -151,13 +155,15 @@ def wire_schema(schema: dict[str, Any]) -> dict[str, Any]:
 def provider_key(provider: Provider) -> str | None:
     match provider:
         case "xai":
-            return os.getenv("XAI_API_KEY")
+            return os.getenv("XAI_API_KEY") or os.getenv("GROK_API_KEY")
         case "groq":
             return os.getenv("GROQ_API_KEY")
         case "openai":
             key = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
             # Local OpenAI-compatible servers (Ollama, vLLM) accept any key.
             return key or ("sk-local-dummy" if os.getenv("LLM_BASE_URL") else None)
+        case "anthropic":
+            return os.getenv("ANTHROPIC_API_KEY")
         case _:
             assert_never(provider)
 
@@ -170,6 +176,8 @@ def provider_base_url(provider: Provider) -> str:
             return GROQ_BASE_URL
         case "openai":
             return os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL)
+        case "anthropic":
+            return ANTHROPIC_BASE_URL
         case _:
             assert_never(provider)
 
@@ -272,7 +280,7 @@ class LLMConfig:
         if not configs:
             raise LLMError(
                 f"no provider in the {role} chain {spec!r} has an API key; set XAI_API_KEY, "
-                "GROQ_API_KEY or LLM_API_KEY"
+                "GROQ_API_KEY, OPENAI_API_KEY, LLM_API_KEY or ANTHROPIC_API_KEY"
             )
         return configs
 
@@ -315,12 +323,21 @@ class LLM:
             raise ValueError("clients must match the chain length")
         if strict_model and len(configs) > 1:
             raise LLMError("strict_model=True requires a single provider:model; failover is disabled")
-        self._backends = [_Backend(c, cl or _client(c)) for c, cl in zip(configs, given)]
+        self._backends = [_Backend(c, cl or _client(c), sampling=(c.provider != "anthropic")) for c, cl in zip(configs, given)]
         self._lock = threading.Lock()
         self._clock = time.monotonic
         self.strict_model = strict_model
         self.role = role
-        self._last_usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        self._last_usage = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+            "billed_completion_tokens": 0,
+            "served_model": "",
+        }
 
     @classmethod
     def for_role(cls, role: Role, spec: str | None = None, *, strict_model: bool = False) -> LLM:
@@ -346,13 +363,15 @@ class LLM:
             return None
         messages = payload["messages"]
         system = messages[0]["content"] if messages else ""
-        user = messages[1]["content"] if len(messages) > 1 else ""
+        user = "\0".join(str(m.get("content") or "") for m in messages[1:]) if len(messages) > 1 else ""
         key = llm_cache_key(
             model=backend.label,
             base_url=config.base_url,
             role=self.role,
             prompt_hash=hash_prompt(system, payload.get("schema")),
-            input_hash=_extract_input_hash(user) if self.role == "extract" else hashlib.sha256(user.encode()).hexdigest(),
+            input_hash=_extract_input_hash(messages[1]["content"] if len(messages) == 2 else user)
+            if self.role == "extract"
+            else hashlib.sha256(user.encode()).hexdigest(),
             temperature=float(payload.get("temperature") or 0.0),
             seed=payload.get("seed"),
         )
@@ -377,33 +396,55 @@ class LLM:
             backend.sampling = False
         log.warning("%s rejects temperature/seed; retrying without them", backend.label)
 
-    def _create(self, backend: _Backend, messages: list[dict[str, str]], schema_name: str, schema: dict,
-                temperature: float, seed: int | None) -> str:
+    def _create(self, backend: _Backend, messages: list[dict[str, Any]], schema_name: str, schema: dict,
+                temperature: float, seed: int | None, reuse_prefix: bool = False) -> str:
+        cached_messages, cache_kwargs = apply_explicit_prompt_cache(
+            backend.config.model, messages, reuse_prefix=reuse_prefix
+        )
         kwargs: dict[str, Any] = {
             "model": backend.config.model,
-            "messages": messages,
-            "max_tokens": backend.config.max_tokens,
+            "messages": cached_messages,
+            **cache_kwargs,
         }
-        if backend.sampling:
+        if backend.config.model == "gpt-6-luna":
+            # gpt-6-luna Chat Completions rejects max_tokens.
+            kwargs["max_completion_tokens"] = backend.config.max_tokens
+        else:
+            kwargs["max_tokens"] = backend.config.max_tokens
+        anthropic = backend.config.provider == "anthropic"
+        if backend.sampling and not anthropic:
             kwargs["temperature"] = temperature
             if seed is not None:
                 kwargs["seed"] = seed
-        if backend.config.model == "gpt-6-luna" and self.role in {"extract", "answer"}:
-            # Chat Completions structured output on gpt-6-luna requires reasoning_effort=none.
+        if backend.config.model == "gpt-6-luna":
+            # Chat Completions on gpt-6-luna requires reasoning_effort=none, including with temperature=0.
             kwargs["reasoning_effort"] = "none"
+        elif backend.config.provider == "xai" and backend.config.model == "grok-4.3":
+            # Phase 3 judge: request zero reasoning tokens. Never omit this.
+            kwargs["reasoning_effort"] = "none"
+        elif backend.config.provider == "xai" and backend.config.model == "grok-4.7":
+            kwargs["reasoning_effort"] = "low"
         if backend.schema_mode:
             kwargs["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {"name": schema_name, "schema": wire_schema(schema), "strict": True},
             }
+        elif anthropic:
+            raise LLMError("anthropic judge requires json_schema strict mode; json_object is unsupported")
         else:
             kwargs["response_format"] = {"type": "json_object"}
             schema_hint = (
                 "Respond with a single JSON object that validates against this JSON Schema "
                 f"(Draft-07):\n{json.dumps(schema)}"
             )
-            kwargs["messages"] = [{"role": "system", "content": schema_hint}, *messages]
+            hinted = [{"role": "system", "content": schema_hint}, *messages]
+            cached_messages, cache_kwargs = apply_explicit_prompt_cache(
+                backend.config.model, hinted, reuse_prefix=reuse_prefix
+            )
+            kwargs["messages"] = cached_messages
+            kwargs.update(cache_kwargs)
         try:
+            LEDGER.ensure_budget()
             response = backend.client.chat.completions.create(**kwargs)
         except _OPENAI_TRANSIENT as error:
             status = getattr(error, "status_code", None)
@@ -411,30 +452,48 @@ class LLM:
         except openai.BadRequestError as error:
             if backend.sampling and _SAMPLING.search(str(error)):
                 self._drop_sampling(backend)
-                return self._create(backend, messages, schema_name, schema, temperature, seed)
+                return self._create(backend, messages, schema_name, schema, temperature, seed, reuse_prefix)
             raise
         except openai.NotFoundError as error:
             if backend.sampling and "requested parameters" in str(error):
                 self._drop_sampling(backend)
-                return self._create(backend, messages, schema_name, schema, temperature, seed)
+                return self._create(backend, messages, schema_name, schema, temperature, seed, reuse_prefix)
             raise _Fatal(f"{type(error).__name__}: {error}") from error
         except openai.APIStatusError as error:
             raise _Fatal(f"{type(error).__name__}: {error}") from error
         usage = getattr(response, "usage", None)
+        prompt_details = getattr(usage, "prompt_tokens_details", None)
+        completion_details = getattr(usage, "completion_tokens_details", None)
+        raw_details = prompt_tokens_details_dict(prompt_details)
+        ttl_30 = raw_details.get("ttl_30m_tokens")
+        ttl_12 = raw_details.get("ttl_12h_tokens")
+        cache_write = int(raw_details.get("cache_write_tokens") or 0)
+        if ttl_30 is not None or ttl_12 is not None:
+            cache_write = int(ttl_30 or 0) + int(ttl_12 or 0)
         self._last_usage = {
             "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
             "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+            "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
+            "cached_tokens": int(raw_details.get("cached_tokens") or 0),
+            "cache_write_tokens": cache_write,
+            "ttl_30m_tokens": None if ttl_30 is None else int(ttl_30),
+            "ttl_12h_tokens": None if ttl_12 is None else int(ttl_12),
+            "prompt_tokens_details": raw_details,
+            "reasoning_tokens": int(getattr(completion_details, "reasoning_tokens", 0) or 0),
+            "served_model": str(getattr(response, "model", "") or backend.config.model),
         }
+        self._last_usage["billed_completion_tokens"] = billed_completion_tokens(self._last_usage)
         if not response.choices:
             return ""
         return response.choices[0].message.content or ""
 
     def _run(self, backend: _Backend, messages: list[dict[str, str]], schema_name: str, schema: dict,
-             temperature: float, seed: int | None, cache_path: Path | None, can_fail_over: bool) -> dict[str, Any]:
+             temperature: float, seed: int | None, cache_path: Path | None, can_fail_over: bool,
+             reuse_prefix: bool = False) -> dict[str, Any]:
         last_problem = "no attempt made"
         for attempt in range(backend.config.max_retries + 1):
             try:
-                content = self._create(backend, messages, schema_name, schema, temperature, seed)
+                content = self._create(backend, messages, schema_name, schema, temperature, seed, reuse_prefix)
             except openai.BadRequestError as error:
                 message = str(error).lower()
                 if backend.schema_mode and ("response_format" in message or "json_schema" in message):
@@ -444,6 +503,8 @@ class LLM:
                     continue
                 if len(self._backends) > 1 and not self.strict_model:
                     raise _Failover(f"BadRequestError: {error}") from error
+                raise
+            except SpendCapExceeded:
                 raise
             except _Fatal as error:
                 if len(self._backends) > 1 and not self.strict_model:
@@ -467,21 +528,31 @@ class LLM:
                 problems = schema_errors(schema_name, result)
                 if not problems:
                     usage = dict(self._last_usage)
+                    billed_out = billed_completion_tokens(usage)
+                    usage["billed_completion_tokens"] = billed_out
                     try:
                         pricing = load_pricing()
                         usd = cost_usd(
                             pricing,
                             backend.label,
                             usage["prompt_tokens"],
-                            usage["completion_tokens"],
+                            billed_out,
+                            cached_prompt_tokens=int(usage.get("cached_tokens") or 0),
+                            cache_write_tokens=int(usage.get("cache_write_tokens") or 0),
+                            ttl_30m_tokens=usage.get("ttl_30m_tokens"),
+                            ttl_12h_tokens=usage.get("ttl_12h_tokens"),
                         )
                     except (OSError, ValueError, KeyError):
                         usd = 0.0
                     LEDGER.record_live(
                         self.role,
                         prompt_tokens=usage["prompt_tokens"],
-                        completion_tokens=usage["completion_tokens"],
+                        completion_tokens=billed_out,
                         cost_usd=usd,
+                        cached_tokens=int(usage.get("cached_tokens") or 0),
+                        cache_write_tokens=int(usage.get("cache_write_tokens") or 0),
+                        reasoning_tokens=int(usage.get("reasoning_tokens") or 0),
+                        served_model=str(usage.get("served_model") or backend.label),
                     )
                     if cache_path is not None:
                         write_v2(
@@ -511,10 +582,15 @@ class LLM:
         *,
         temperature: float | None = None,
         seed: int | None = None,
+        messages: list[dict[str, str]] | None = None,
+        reuse_prefix: bool = False,
     ) -> tuple[dict[str, Any], str]:
         """Like ``complete_json``, also returning the ``provider:model`` that produced the answer."""
         schema = load_schema(schema_name)
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        messages = list(messages) if messages is not None else [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
 
         def payload(backend: _Backend) -> dict[str, Any]:
             temp = backend.config.temperature if temperature is None else temperature
@@ -525,8 +601,8 @@ class LLM:
         for backend, path, legacy in zip(self._backends, paths, v1_paths):
             for candidate in (path, legacy):
                 if candidate is not None and candidate.exists():
-                    result, _meta = unwrap_cache_record(read_json(candidate))
-                    LEDGER.record_hit(self.role)
+                    result, meta = unwrap_cache_record(read_json(candidate))
+                    LEDGER.record_hit(self.role, equiv_usd=float(meta.get("cost_usd") or 0.0))
                     return result, backend.label
 
         live = [b for b in self._backends if not math.isinf(b.available_at)]
@@ -542,7 +618,9 @@ class LLM:
             can_fail_over = (not self.strict_model) and any(self._ready(b) for b in self._backends[index + 1:])
             temp = backend.config.temperature if temperature is None else temperature
             try:
-                result = self._run(backend, messages, schema_name, schema, temp, seed, path, can_fail_over)
+                result = self._run(
+                    backend, messages, schema_name, schema, temp, seed, path, can_fail_over, reuse_prefix
+                )
             except _Failover as error:
                 problems.append(f"{backend.label}: {error}")
                 if can_fail_over:
@@ -562,3 +640,259 @@ class LLM:
     ) -> dict[str, Any]:
         """Asks for a JSON object matching ``schema/<schema_name>.schema.json``."""
         return self.complete_json_with_source(system, user, schema_name, temperature=temperature, seed=seed)[0]
+
+
+PROVIDER_KEY_ENV: dict[Provider, tuple[str, ...]] = {
+    "xai": ("XAI_API_KEY", "GROK_API_KEY"),
+    "groq": ("GROQ_API_KEY",),
+    "openai": ("LLM_API_KEY", "OPENAI_API_KEY"),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+}
+
+
+def require_live_keys(*specs: str) -> None:
+    """Validate only the keys needed by the models actually passed."""
+    missing: list[str] = []
+    seen: set[str] = set()
+    for spec in specs:
+        if not spec:
+            continue
+        for provider, model in parse_chain(spec):
+            label = f"{provider}:{model}"
+            if label in seen:
+                continue
+            seen.add(label)
+            if provider_key(provider):
+                continue
+            names = " or ".join(PROVIDER_KEY_ENV[provider])
+            missing.append(f"{label} needs {names}")
+    if missing:
+        raise SystemExit(
+            "missing API key for " + "; ".join(missing) + ". "
+            "Set only the keys for the models passed to --extract-llm, --answer-llm, and --judge-llm. "
+            "No fallback keys or silent model swaps."
+        )
+
+
+PROMPT_CACHE_MIN_TOKENS = 1024
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        bits = []
+        for part in content:
+            if isinstance(part, dict):
+                bits.append(str(part.get("text") or ""))
+            else:
+                bits.append(str(part))
+        return "".join(bits)
+    return str(content or "")
+
+
+def _prefix_token_count(text: str) -> int:
+    import tiktoken
+
+    return len(tiktoken.get_encoding("o200k_base").encode(text or "", disallowed_special=()))
+
+
+def apply_explicit_prompt_cache(
+    model: str, messages: list[dict[str, Any]], *, reuse_prefix: bool = False
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Mark a gpt-6-luna static prefix for explicit 30m prompt caching."""
+    # GPT-5.6+ defaults to implicit writes. Explicit mode with no breakpoint disables them.
+    disable_implicit = {"prompt_cache_options": {"mode": "explicit", "ttl": "30m"}}
+    if model != "gpt-6-luna":
+        return messages, {}
+    if not reuse_prefix or len(messages) < 2:
+        return messages, disable_implicit
+    last_text = _content_text(messages[-1].get("content"))
+    if not last_text.startswith("Question:"):
+        return messages, disable_implicit
+    static_text = "\n".join(_content_text(m.get("content")) for m in messages[:-1])
+    if _prefix_token_count(static_text) < PROMPT_CACHE_MIN_TOKENS:
+        return messages, disable_implicit
+    rewritten = [dict(m) for m in messages]
+    idx = len(rewritten) - 2
+    content = rewritten[idx].get("content")
+    if isinstance(content, str):
+        rewritten[idx] = {
+            **rewritten[idx],
+            "content": [{
+                "type": "text",
+                "text": content,
+                "prompt_cache_breakpoint": {"mode": "explicit"},
+            }],
+        }
+    extra = {
+        "prompt_cache_key": hashlib.sha256(static_text.encode()).hexdigest(),
+        "prompt_cache_options": {"mode": "explicit", "ttl": "30m"},
+    }
+    return rewritten, extra
+
+
+def prompt_tokens_details_dict(details: Any) -> dict[str, Any]:
+    if details is None:
+        return {}
+    if isinstance(details, dict):
+        return dict(details)
+    if hasattr(details, "model_dump"):
+        dumped = details.model_dump()
+        if isinstance(dumped, dict):
+            return dumped
+    out: dict[str, Any] = {}
+    for name in ("cached_tokens", "cache_write_tokens", "ttl_30m_tokens", "ttl_12h_tokens", "audio_tokens"):
+        if hasattr(details, name):
+            out[name] = getattr(details, name)
+    return out
+
+
+ANSWER_SYSTEM_PROMPT = (
+    "Answer using only the provided context. Reply with JSON {\"answer\": ...}. "
+    "Extract or synthesize the answer whenever the context contains supporting facts, "
+    "including structured relation, participants, or summary lines. "
+    "Abstain only when the context genuinely lacks the answer. "
+    "When abstaining, prefer a short natural reply such as \"The context does not mention this.\" "
+    "A bare UNKNOWN is also acceptable."
+)
+
+
+def retrieved_answer_messages(context: str, question: str) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
+        {"role": "user", "content": f"Context:\n{context}"},
+        {"role": "user", "content": f"Question: {question}"},
+    ]
+
+
+def full_context_answer_messages(corpus: str, question: str) -> list[dict[str, str]]:
+    """Static corpus first so OpenAI prompt caching can reuse the prefix."""
+    return [
+        {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
+        {"role": "user", "content": corpus},
+        {"role": "user", "content": f"Question: {question}"},
+    ]
+
+
+def _config_for_spec(spec: str) -> LLMConfig:
+    provider, model = parse_chain(spec)[0]
+    key = provider_key(provider)
+    if not key:
+        names = " or ".join(PROVIDER_KEY_ENV[provider])
+        raise SystemExit(f"{provider}:{model} needs {names}")
+    return LLMConfig(
+        provider=provider,
+        api_key=key,
+        base_url=provider_base_url(provider),
+        model=model,
+        cache_dir=None,
+    )
+
+
+def ping_live_models(*specs: str) -> dict[str, Any]:
+    """One tiny live call per requested model. Validates only those models' keys."""
+    requested = [spec for spec in specs if spec]
+    if not requested:
+        raise SystemExit("ping_live_models requires at least one provider:model spec")
+    require_live_keys(*requested)
+    results: dict[str, Any] = {}
+    seen: set[str] = set()
+    for spec in requested:
+        provider, model = parse_chain(spec)[0]
+        label = f"{provider}:{model}"
+        if label in seen:
+            continue
+        seen.add(label)
+        role = "judge" if spec == requested[-1] and len(requested) > 1 else "answer"
+        llm = LLM(config=_config_for_spec(label), strict_model=True, role=role)
+        if role == "judge":
+            result, served = llm.complete_json_with_source(
+                "Judge the candidate. Reply with JSON only.",
+                "Question: ping?\nGold: pong\nCandidate: pong\nReturn a verdict.",
+                "judge",
+            )
+        else:
+            result, served = llm.complete_json_with_source(
+                "Reply with JSON only.",
+                'Return {"answer":"pong"}',
+                "answer",
+                temperature=0.0,
+            )
+        usage = dict(llm._last_usage)
+        served_model = str(usage.get("served_model") or served)
+        if model not in served_model and served_model not in model:
+            raise LLMError(f"{label} ping served unexpected model {served_model}")
+        if model == "gpt-6-luna" and int(usage.get("reasoning_tokens") or 0) != 0:
+            raise LLMError(f"gpt-6-luna ping returned reasoning_tokens={usage.get('reasoning_tokens')}")
+        if model == "grok-4.3" and int(usage.get("reasoning_tokens") or 0) != 0:
+            raise LLMError(
+                f"grok-4.3 ping returned reasoning_tokens={usage.get('reasoning_tokens')} "
+                "with reasoning_effort=none; stop and swap the judge explicitly to "
+                "xai:grok-4.20-0309-non-reasoning"
+            )
+        try:
+            usd = cost_usd(
+                load_pricing(),
+                label,
+                int(usage.get("prompt_tokens") or 0),
+                billed_completion_tokens(usage),
+                cached_prompt_tokens=int(usage.get("cached_tokens") or 0),
+                cache_write_tokens=int(usage.get("cache_write_tokens") or 0),
+                ttl_30m_tokens=usage.get("ttl_30m_tokens"),
+                ttl_12h_tokens=usage.get("ttl_12h_tokens"),
+            )
+        except (OSError, ValueError, KeyError):
+            usd = 0.0
+        results[label] = {
+            "requested": model,
+            "served_model": served_model,
+            "reasoning_tokens": usage.get("reasoning_tokens"),
+            "prompt_tokens": usage.get("prompt_tokens"),
+            "completion_tokens": usage.get("completion_tokens"),
+            "billed_completion_tokens": billed_completion_tokens(usage),
+            "usd": usd,
+            "result": result,
+            "prompt_tokens_details": usage.get("prompt_tokens_details") or {},
+        }
+    luna_labels = [label for label in results if label.endswith(":gpt-6-luna") or label == "gpt-6-luna"]
+    if luna_labels:
+        results["cache_probe"] = probe_luna_prompt_cache(luna_labels[0])
+    return results
+
+
+def probe_luna_prompt_cache(spec: str = "openai:gpt-6-luna") -> dict[str, Any]:
+    """Two identical >=1024-token prefix calls. Prints raw prompt_tokens_details."""
+    llm = LLM(config=_config_for_spec(spec), strict_model=True, role="answer")
+    corpus = ("cache probe prefix token " * 400).strip()
+    details = []
+    for i in range(2):
+        messages = full_context_answer_messages(corpus, "ping?")
+        llm.complete_json_with_source(
+            messages[0]["content"],
+            messages[-1]["content"],
+            "answer",
+            temperature=0.0,
+            messages=messages,
+            reuse_prefix=True,
+        )
+        usage = dict(llm._last_usage)
+        raw = usage.get("prompt_tokens_details") or {}
+        print(f"cache_probe call={i + 1} usage.prompt_tokens_details={json.dumps(raw, default=str)}")
+        details.append({
+            "prompt_tokens": usage.get("prompt_tokens"),
+            "cached_tokens": usage.get("cached_tokens"),
+            "cache_write_tokens": usage.get("cache_write_tokens"),
+            "prompt_tokens_details": raw,
+        })
+    second_cached = int(details[1].get("cached_tokens") or 0)
+    second_prompt = int(details[1].get("prompt_tokens") or 0)
+    hit_rate = (second_cached / second_prompt) if second_prompt else 0.0
+    report = {
+        "calls": details,
+        "second_call_hit_rate": hit_rate,
+        "strict_json_schema_zero_hits": second_cached == 0,
+    }
+    if second_cached == 0:
+        print("strict json_schema cache probe: 0% hits")
+    return report

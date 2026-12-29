@@ -4,12 +4,56 @@
   "currency": "USD",
   "source_url": "https://developers.openai.com/api/docs/models/gpt-6-luna",
   "retrieved_at": "2026-12-28",
-  "notes": "Planning table only. Re-verify every rate before a paid run. Model ids are config, not code constants. openai:gpt-4o-mini leaves the OpenAI API on 2027-01-14; Phase 3 extract/answer estimates use openai:gpt-6-luna. Judge estimates use anthropic:claude-haiku-5-5. Live JUDGE_LLM may stay groq:qwen/qwen3.8-27b or a local vLLM openai:... endpoint if fewer API keys are preferred. gpt-6-luna Batch API is 50% of Standard. Prompts above 272K input tokens use 2x input and 1.5x output for the full request. Haiku 5.5 prompts above 100K use $0.50/$2.50. reasoning_effort=none is required on Chat Completions extract/answer calls so default medium reasoning does not multiply cost.",
+  "notes": "Planning table only. Re-verify every rate before a paid run. Model ids are config, not code constants. Phase 3 extract/answer use openai:gpt-6-luna with reasoning_effort=none. Judge uses xai:grok-4.3 with reasoning_effort=none so OpenAI answers are scored by a cross-family xAI judge; Groq and Anthropic keys are not required. grok-4.20-0309-non-reasoning remains the explicit zero-reasoning fallback if grok-4.3 rejects none or still emits reasoning tokens; never swap silently. gpt-6-luna Batch is 50% of Standard; prompts above 272K use 2x input and 1.5x output. xAI Batch is 20% off Standard. xAI prompts at or above 200K use 2x rates. xAI Chat Completions reports completion_tokens excluding reasoning_tokens; billed output is completion_tokens + reasoning_tokens. openai:gpt-4o-mini leaves the OpenAI API on 2027-01-14.",
   "models": {
+    "xai:grok-4.3": {
+      "input_per_million": 1.25,
+      "output_per_million": 2.50,
+      "cached_input_per_million": 0.20,
+      "long_context_threshold_tokens": 200000,
+      "long_context_inclusive": true,
+      "long_input_multiplier": 2.0,
+      "long_output_multiplier": 2.0,
+      "batch_multiplier": 0.8,
+      "reasoning_effort": "none",
+      "source_url": "https://docs.grok.com/developers/models/grok-4.3"
+    },
+    "xai:grok-4.7": {
+      "input_per_million": 2.00,
+      "output_per_million": 6.00,
+      "cached_input_per_million": 0.50,
+      "long_context_threshold_tokens": 200000,
+      "long_context_inclusive": true,
+      "long_input_multiplier": 2.0,
+      "long_output_multiplier": 2.0,
+      "batch_multiplier": 0.8,
+      "source_url": "https://docs.grok.com/developers/models/grok-4.7"
+    },
+    "xai:grok-4.20-0309-non-reasoning": {
+      "input_per_million": 1.25,
+      "output_per_million": 2.50,
+      "cached_input_per_million": 0.20,
+      "long_context_threshold_tokens": 200000,
+      "long_context_inclusive": true,
+      "long_input_multiplier": 2.0,
+      "long_output_multiplier": 2.0,
+      "batch_multiplier": 0.8,
+      "reasoning_supported": false,
+      "source_url": "https://docs.grok.com/developers/models/grok-4.20-0309-non-reasoning"
+    },
+    "groq:qwen/qwen3.8-27b": {
+      "input_per_million": 0.80,
+      "output_per_million": 4.00,
+      "cached_input_per_million": 0.80,
+      "batch_multiplier": 1.0,
+      "source_url": "https://console.groq.com/docs/model/qwen/qwen3.8-27b"
+    },
     "openai:gpt-6-luna": {
       "input_per_million": 0.10,
       "output_per_million": 0.50,
       "cached_input_per_million": 0.01,
+      "cache_write_30m_multiplier": 1.25,
+      "cache_write_12h_multiplier": 2.5,
       "long_context_threshold_tokens": 272000,
       "long_input_multiplier": 2.0,
       "long_output_multiplier": 1.5,

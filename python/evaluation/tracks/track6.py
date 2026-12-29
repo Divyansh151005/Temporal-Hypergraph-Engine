@@ -264,6 +264,7 @@ def run_track6(
     retrieved_maps: dict[str, dict[str, list[int]]] = {}
     pending: list[tuple[str, dict[str, Any] | None, str, str | None, dict[str, Any]]] = []
     for backend in backends:
+        LEDGER.set_slice("6", backend)
         storage = run_dir / "stores" / backend
         notes = ["storage-layer oracle-seed Track 6; not a Tracks 1-5 headline"]
         status = "ok"
@@ -367,6 +368,7 @@ def run_track6(
     nx = retrieved_maps.get("networkx", {})
     nxt = retrieved_maps.get("networkx_temporal", {})
     for backend, payload, status, reason, extra in pending:
+        LEDGER.set_slice("6", backend)
         notes = extra["notes"]
         config = extra["config"]
         record = empty_result(
@@ -384,7 +386,7 @@ def run_track6(
             dataset=dataset,
             models={"extract": None, "embed": "hashing-256", "answer": None, "judge": None},
             pricing_table=pricing,
-            cost_ledger=LEDGER.snapshot(),
+            cost_ledger=LEDGER.result_ledger(),
             notes=notes,
         )
         if status != "ok" or payload is None:
