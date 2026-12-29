@@ -128,15 +128,18 @@ class HybridRagAdapter(MemoryBackendAdapter):
         allowed = None
         if scope is not None:
             allowed = {doc_id for doc_id, turn in self._docs.items() if turn.session_id == scope}
+        if as_of is not None:
+            visible = {doc_id for doc_id, turn in self._docs.items() if int(turn.timestamp) <= int(as_of)}
+            allowed = visible if allowed is None else (allowed & visible)
         bm25_ids: list[str] = []
         match = sanitize_fts_query(query)
         if match:
             try:
                 rows = self._db.execute(
                     "SELECT id FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
-                    (match, max(top_k * 4, 10)),
+                    (match, max(len(self._ids), top_k * 4, 10)),
                 ).fetchall()
-                bm25_ids = [r[0] for r in rows if allowed is None or r[0] in allowed]
+                bm25_ids = [r[0] for r in rows if allowed is None or r[0] in allowed][: max(top_k * 4, 10)]
             except sqlite3.OperationalError:
                 bm25_ids = []
         dense_ids: list[str] = []
@@ -160,8 +163,6 @@ class HybridRagAdapter(MemoryBackendAdapter):
         hits = []
         for doc_id, score in fused:
             turn = self._docs[doc_id]
-            if as_of is not None and turn.timestamp > as_of:
-                continue
             hits.append(
                 SearchHit(
                     turn.text,

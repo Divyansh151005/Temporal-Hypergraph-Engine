@@ -309,11 +309,9 @@ def extract_session(
         for chunk in chunks:
             facts.extend(heuristic_extract(chunk, aliases))
     else:
-        from datetime import datetime, timezone
-
         from hypergraph_evaluation.extract_graph import SYSTEM_PROMPT
 
-        system = SYSTEM_PROMPT.format(current_timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        system = SYSTEM_PROMPT
         for chunk in chunks:
             pending = [chunk]
             while pending:

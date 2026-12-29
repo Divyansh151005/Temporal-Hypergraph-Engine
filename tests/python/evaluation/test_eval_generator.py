@@ -222,7 +222,10 @@ def test_extraction_normalizes_to_graph_shape(tmp_path):
     llm, completions = fake_llm([json.dumps(EXTRACTION)], tmp_path)
     prediction = extract({"dataset_id": "d", "raw_text": "text", "reference_time": 1700000000}, llm)
     assert prediction["graph"] == graph
-    assert "2023-11-14T22:13:20Z" in completions.calls[0]["messages"][0]["content"]
+    system = completions.calls[0]["messages"][0]["content"]
+    assert "2023-11-14T22:13:20Z" not in system
+    assert "{current_timestamp}" not in system
+    assert "The current execution timestamp is:" not in system
 
 
 def test_single_provider_waits_out_a_long_retry_delay(monkeypatch):

@@ -74,7 +74,12 @@ def _item_sessions(item: dict[str, Any]) -> list[Any]:
 def _adapter(name: str):
     if name.startswith("thg_"):
         transport = {"thg_pyo3": "pyo3", "thg_grpc_uds": "grpc_uds", "thg_grpc_tcp": "grpc_tcp"}.get(name, "pyo3")
-        return ThgAdapter(transport=transport, temporal="valid_only")
+        return ThgAdapter(
+            transport=transport,
+            temporal="valid_only",
+            seed_mode="hybrid",
+            token_budget=2000,
+        )
     if name == "hybrid_rag":
         return HybridRagAdapter()
     if name == "full_context":
@@ -194,14 +199,15 @@ def run_public_track(
                     else:
                         adapter.ingest_batch(pending_turns)
                 question = item.get("question") or ""
+                top_k = 24 if isinstance(adapter, ThgAdapter) else 8
                 try:
                     result = adapter.search(
                         question,
-                        top_k=8,
+                        top_k=top_k,
                         session_id=conv if isolate_chats else None,
                     )
                 except TypeError:
-                    result = adapter.search(question, top_k=8)
+                    result = adapter.search(question, top_k=top_k)
                 context = " ".join(h.text for h in result.contexts)
                 if skip_llm:
                     pred = context[:240] if context else "UNKNOWN"
@@ -238,6 +244,9 @@ def run_public_track(
         config = {
             "mode": mode, "backend": backend, "skip_llm": skip_llm, "track": track,
             "extract_llm": extract_llm, "answer_llm": answer_llm, "judge_llm": judge_llm,
+            "thg_seed_mode": "hybrid" if backend.startswith("thg_") else None,
+            "thg_top_k": 24 if backend.startswith("thg_") else None,
+            "thg_token_budget": 2000 if backend.startswith("thg_") else None,
         }
         record = empty_result(
             run_id=run_id, track=track, backend=backend, mode=mode,

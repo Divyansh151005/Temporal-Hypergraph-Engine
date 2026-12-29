@@ -186,3 +186,111 @@ def test_sanitize_fts_query_survives_natural_language_punctuation():
     assert "(" not in sanitized
     adapter_query = sanitized
     assert "OR" in adapter_query
+
+
+def test_public_tracks_promote_hybrid_k24_b2000():
+    from hypergraph_evaluation.tracks.public import _adapter
+
+    adapter = _adapter("thg_pyo3")
+    assert adapter.seed_mode == "hybrid"
+    assert adapter.token_budget == 2000
+
+
+def test_hybrid_rag_filters_as_of_before_top_k(tmp_path: Path):
+    adapter = HybridRagAdapter()
+    adapter.reset(run_id="r", storage_dir=tmp_path)
+    adapter.ingest_turn(Turn("healthcare_policy-3", "old", "user", "Nora Feld",
+                             "Nora Feld at Lumen Clinic recorded UPDATED_PROTOCOL involving Nora Feld, Lumen Clinic, ICU, Sepsis Protocol.",
+                             1_700_030_000, {}))
+    adapter.ingest_turn(Turn("healthcare_policy-3", "corr", "user", "N. Feld",
+                             "Correction: N. Feld retracted the earlier UPDATED_PROTOCOL note; the attending filed an updated record.",
+                             1_700_116_400, {"correction": True}))
+    for k in range(2, 12):
+        adapter.ingest_turn(Turn(
+            "healthcare_policy-3",
+            f"later-{k}",
+            "user",
+            "Nora Feld",
+            f"Nora Feld confirmed the Lumen Clinic timeline still holds as of turn {k}.",
+            1_700_116_400 + k * 60,
+            {},
+        ))
+    result = adapter.search(
+        "Who jointly participated in the UPDATED_PROTOCOL at Lumen Clinic?",
+        as_of=1_700_116_400,
+        top_k=3,
+        session_id="healthcare_policy-3",
+    )
+    assert result.contexts
+    assert all(hit.valid_from is None or hit.valid_from <= 1_700_116_400 for hit in result.contexts)
+    adapter.close()
+
+
+def test_empty_traverse_falls_back_and_preserves_known_at(tmp_path: Path):
+    adapter = ThgAdapter(transport="pyo3", temporal="bitemporal")
+    adapter.reset(run_id="fallback", storage_dir=tmp_path)
+    adapter.ingest_fact(
+        event_type="APPOINTED",
+        participants=["ent:mateo_alvarez", "ent:helios_robotics"],
+        valid_from=1_700_010_000,
+        valid_to=None,
+        text="Mateo Alvarez at Helios Robotics recorded APPOINTED involving Mateo Alvarez, Helios Robotics, EMEA, 2024-03-01.",
+        fact_id="f0",
+        session_id="corporate_org-1",
+    )
+    adapter.commit_ingest()
+    seen: dict[str, object] = {}
+    engine = adapter._engine
+
+    class _EmptyTraverse:
+        def traverse(self, *args, **kwargs):
+            return []
+
+        def query_temporal(self, *args, **kwargs):
+            seen["known_at"] = kwargs.get("known_at")
+            seen["target"] = args[1] if len(args) > 1 else None
+            return engine.query_temporal(*args, **kwargs)
+
+    adapter._engine = _EmptyTraverse()  # type: ignore[assignment]
+    known_at = int(__import__("time").time()) + 5
+    result = adapter.search(
+        "What was recorded about Helios Robotics as of the original belief time?",
+        as_of=1_700_010_000,
+        known_at=known_at,
+        top_k=8,
+        seeds=["org:missing_seed"],
+        session_id="corporate_org-1",
+    )
+    assert result.contexts
+    assert seen.get("known_at") == known_at
+    adapter.close()
+
+
+def test_grpc_empty_traverse_fallback_preserves_known_at_ns():
+    from hypergraph_evaluation.adapters.base import SearchHit
+
+    adapter = ThgAdapter(transport="grpc_tcp", temporal="bitemporal")
+    adapter._engine = None
+    adapter._client = object()
+    calls: list[tuple] = []
+
+    def _fake(seeds, target, vector, top_k, known_at, known_at_ns, event_types, hops):
+        calls.append((list(seeds), target, known_at, known_at_ns))
+        if seeds:
+            return [], 1
+        return [SearchHit("Mateo Alvarez at Helios Robotics recorded APPOINTED.", 1.0, ["f0"], recorded_at_ns=11)], 1
+
+    adapter._search_grpc = _fake  # type: ignore[method-assign]
+    result = adapter.search(
+        "What was recorded about Helios Robotics as of the original belief time?",
+        as_of=1_700_010_000,
+        known_at_ns=1_798_534_963_127_747_000,
+        top_k=8,
+        seeds=["ent:helios_robotics"],
+        session_id="corporate_org-1",
+    )
+    assert result.contexts
+    assert calls[0][0] == ["ent:helios_robotics"]
+    assert calls[-1][0] == []
+    assert calls[-1][1] == 1_700_010_000
+    assert calls[-1][3] == 1_798_534_963_127_747_000

@@ -59,6 +59,7 @@ def _item_from_row(row: dict[str, Any], index: int) -> dict[str, Any]:
         "question_type": row.get("question_type") or "",
         "unanswerable": is_abstention(qid),
         "haystack_sessions": row.get("haystack_sessions") or row.get("sessions") or [],
+        "haystack_session_ids": row.get("haystack_session_ids") or [],
         "haystack_dates": row.get("haystack_dates") or [],
         "question_date": row.get("question_date") or "",
         "has_answer": row.get("has_answer"),

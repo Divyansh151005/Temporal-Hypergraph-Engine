@@ -28,10 +28,16 @@ class SharedEmbedder:
         self.dim = dim
         self.name = name
         self._impl = impl
+        self._cache: dict[str, np.ndarray] = {}
 
     def embed(self, text: str) -> np.ndarray:
-        vector = self._impl.embed(text)
-        return np.asarray(vector, dtype=np.float32)
+        key = text or " "
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        vector = np.asarray(self._impl.embed(text), dtype=np.float32)
+        self._cache[key] = vector
+        return vector
 
 
 class _MiniLMEmbedder:

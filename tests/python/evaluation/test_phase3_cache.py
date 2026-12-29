@@ -264,6 +264,134 @@ def test_xai_billing_adds_split_reasoning_tokens():
     assert billed_completion_tokens({"prompt_tokens": 196, "completion_tokens": 2, "reasoning_tokens": 133, "total_tokens": 331}) == 135
 
 
+EXTRACTION = json.dumps({
+    "entities": [
+        {"id": "person:ada", "name": "Ada", "type": "PERSON", "aliases": ["Ada"]},
+        {"id": "org:acme", "name": "Acme", "type": "ORGANIZATION", "aliases": ["Acme"]},
+    ],
+    "hyperedges": [{
+        "id": "edge:joined",
+        "event_type": "EMPLOYMENT",
+        "summary": "Ada joined Acme in 2020.",
+        "participants": [
+            {"entity_id": "person:ada", "role": "EMPLOYEE"},
+            {"entity_id": "org:acme", "role": "EMPLOYER"},
+        ],
+        "temporal_boundary": {
+            "valid_from": "2020-01-01T00:00:00Z",
+            "valid_to": None,
+            "is_ongoing": True,
+            "raw_temporal_expression": "2020",
+        },
+        "confidence_score": 0.9,
+    }],
+})
+
+
+def test_extract_reference_timestamp_ignores_session_dates():
+    from hypergraph_evaluation.extract.cache_keys import EXTRACT_CACHE_TIMESTAMP, extract_reference_timestamp
+
+    assert extract_reference_timestamp(["March 15, 2024, and I need to plan"]) == EXTRACT_CACHE_TIMESTAMP
+    assert extract_reference_timestamp(["1:56 pm on 8 May, 2023"]) == EXTRACT_CACHE_TIMESTAMP
+    assert extract_reference_timestamp() == EXTRACT_CACHE_TIMESTAMP
+
+
+def test_extract_cache_key_stable_across_wall_clock_and_answer_prompt(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from hypergraph_evaluation.cache import llm_cache_key
+    from hypergraph_evaluation.extract.cache_keys import extract_prompt_hash, reset_extract_cache_index
+    from hypergraph_evaluation.extract_graph import SYSTEM_PROMPT
+    from hypergraph_evaluation.llm import _extract_input_hash
+    from hypergraph_evaluation.schema import load as load_schema
+    from hypergraph_evaluation import llm as llm_mod
+
+    monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path))
+    reset_extract_cache_index()
+    payload = '[["user","Ada joined Acme in 2020."]]'
+    schema = load_schema("extraction")
+    input_hash = _extract_input_hash(payload)
+
+    def _key_at(stamp: datetime) -> tuple[str, str]:
+        monkeypatch.setattr("time.time", lambda: stamp.timestamp())
+        hashed = extract_prompt_hash(SYSTEM_PROMPT, schema)
+        key = llm_cache_key(
+            model="openai:gpt-4o-mini",
+            base_url="https://example.invalid/v1",
+            role="extract",
+            prompt_hash=hashed,
+            input_hash=input_hash,
+            temperature=0.0,
+            seed=None,
+        )
+        return hashed, key
+
+    first_hash, first_key = _key_at(datetime(2026, 12, 28, 22, 19, 13, tzinfo=timezone.utc))
+    monkeypatch.setattr(llm_mod, "ANSWER_SYSTEM_PROMPT", llm_mod.ANSWER_SYSTEM_PROMPT + " CHANGED")
+    second_hash, second_key = _key_at(datetime(2026, 12, 29, 12, 20, 34, tzinfo=timezone.utc))
+    assert "{current_timestamp}" not in SYSTEM_PROMPT
+    assert "The current execution timestamp is:" not in SYSTEM_PROMPT
+    assert first_hash == second_hash
+    assert first_key == second_key
+
+
+def test_extract_cache_ignores_answer_prompt_and_wall_clock(tmp_path, monkeypatch):
+    from hypergraph_evaluation.extract.cache_keys import reset_extract_cache_index
+    from hypergraph_evaluation.extract_graph import SYSTEM_PROMPT
+    from hypergraph_evaluation import llm as llm_mod
+
+    monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path))
+    reset_extract_cache_index()
+    LEDGER.live_usd = 0.0
+    LEDGER.cache_hits = 0
+    LEDGER.live_calls = 0
+    payload = '[["user","Ada joined Acme in 2020."]]'
+    writer = LLM(config=_config(tmp_path), client=ChatFake(EXTRACTION), role="extract")
+    assert writer.complete_json(SYSTEM_PROMPT, payload, "extraction")["hyperedges"]
+    assert LEDGER.live_calls == 1
+
+    monkeypatch.setattr(llm_mod, "ANSWER_SYSTEM_PROMPT", llm_mod.ANSWER_SYSTEM_PROMPT + " CHANGED")
+    reader = LLM(config=_config(tmp_path), client=ChatFake(), role="extract")
+    assert reader.complete_json(SYSTEM_PROMPT, payload, "extraction")["hyperedges"]
+    assert reader._backends[0].client.calls == []
+    assert LEDGER.cache_hits >= 1
+
+
+def test_extract_cache_salvages_wall_clock_timestamp_records(tmp_path, monkeypatch):
+    from hypergraph_evaluation.cache import llm_cache_key, prompt_hash, write_v2
+    from hypergraph_evaluation.extract.cache_keys import historical_extract_system_prompt, reset_extract_cache_index
+    from hypergraph_evaluation.extract_graph import SYSTEM_PROMPT
+    from hypergraph_evaluation.llm import _extract_input_hash
+    from hypergraph_evaluation.schema import load as load_schema
+
+    monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path))
+    reset_extract_cache_index()
+    payload = '[["user","Ada joined Acme in 2020."]]'
+    stamped = historical_extract_system_prompt(SYSTEM_PROMPT, "2026-12-29T09:01:15Z")
+    schema = load_schema("extraction")
+    key = llm_cache_key(
+        model="openai:gpt-4o-mini",
+        base_url="https://example.invalid/v1",
+        role="extract",
+        prompt_hash=prompt_hash(stamped, schema),
+        input_hash=_extract_input_hash(payload),
+        temperature=0.0,
+        seed=None,
+    )
+    path = v2_path(tmp_path, key)
+    write_v2(path, json.loads(EXTRACTION), usage={"prompt_tokens": 4, "completion_tokens": 4})
+    record = json.loads(path.read_text())
+    record["created_at"] = "2026-12-29T09:01:23Z"
+    path.write_text(json.dumps(record, indent=2) + "\n")
+    reset_extract_cache_index()
+    LEDGER.cache_hits = 0
+    reader = LLM(config=_config(tmp_path), client=ChatFake(), role="extract")
+    result = reader.complete_json(SYSTEM_PROMPT, payload, "extraction")
+    assert result["hyperedges"][0]["summary"].startswith("Ada joined Acme")
+    assert reader._backends[0].client.calls == []
+    assert LEDGER.cache_hits >= 1
+
+
 def test_mock_adapter_contract(tmp_path):
     backend = MockBackend()
     backend.reset(run_id="t", storage_dir=tmp_path)

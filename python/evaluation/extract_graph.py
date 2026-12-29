@@ -24,7 +24,7 @@ from typing import Any
 from hypergraph_evaluation.llm import LLM, LLMError
 from hypergraph_evaluation.schema import graph_errors
 from hypergraph_evaluation.synthetic_generator import load_records
-from hypergraph_evaluation.temporal import to_epoch, to_iso
+from hypergraph_evaluation.temporal import to_epoch
 
 log = logging.getLogger("extract_graph")
 
@@ -34,7 +34,7 @@ ROLE & PURPOSE:
 You are an expert Information Extraction Engine specialized in building Temporal Hypergraphs. Your goal is to convert raw, unstructured text into N-ary hyperedges and bound them within precise temporal intervals. Extract both conversational events and encyclopedic relations or attributes.
 
 CURRENT CONTEXT:
-The current execution timestamp is: {current_timestamp} (ISO-8601). Use this to resolve relative temporal references (e.g., "yesterday", "last quarter"). When a [Session Date: ...] line is present, treat it as the conversation or document date for resolving relative references.
+When a [Session Date: ...] line is present, treat it as the conversation or document date for resolving relative references (e.g., "yesterday", "last quarter"). Do not use wall-clock execution time.
 
 CRITICAL INSTRUCTIONS:
 
@@ -96,9 +96,8 @@ def normalize(extraction: dict[str, Any]) -> dict[str, Any]:
 
 
 def extract(record: dict[str, Any], llm: LLM) -> dict[str, Any]:
-    reference = to_iso(to_epoch(record.get("reference_time"))) or "unknown"
-    system = SYSTEM_PROMPT.format(current_timestamp=reference)
-    raw, model = llm.complete_json_with_source(system, record["raw_text"], "extraction")
+    # Dataset reference_time stays out of the system prompt so cache keys are static.
+    raw, model = llm.complete_json_with_source(SYSTEM_PROMPT, record["raw_text"], "extraction")
     graph = normalize(raw)
     problems = graph_errors(graph)
     if problems:

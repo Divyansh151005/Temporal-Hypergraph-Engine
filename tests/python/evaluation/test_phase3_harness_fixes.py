@@ -129,5 +129,7 @@ def test_shared_answer_prompt_extracts_when_supported():
     full = full_context_answer_messages("corpus", "Where does Ada work?")
     assert retrieved[0]["content"] == ANSWER_SYSTEM_PROMPT == full[0]["content"]
     assert "UNKNOWN if the context does not support" not in ANSWER_SYSTEM_PROMPT
-    assert "supporting facts" in ANSWER_SYSTEM_PROMPT
-    assert "does not mention this" in ANSWER_SYSTEM_PROMPT
+    assert "supporting fact" in ANSWER_SYSTEM_PROMPT
+    assert "The context does not mention this." not in ANSWER_SYSTEM_PROMPT
+    assert "zero supporting evidence" in ANSWER_SYSTEM_PROMPT
+    assert "UNKNOWN" in ANSWER_SYSTEM_PROMPT

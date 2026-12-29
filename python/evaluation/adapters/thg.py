@@ -163,6 +163,8 @@ class ThgAdapter(MemoryBackendAdapter):
         decay_lambda: float = DEFAULT_DECAY_LAMBDA,
         k_hops: int = 3,
         bulk: bool = False,
+        seed_mode: str = "alias",
+        token_budget: int | None = None,
     ) -> None:
         self.transport = transport
         self.temporal = temporal
@@ -170,6 +172,8 @@ class ThgAdapter(MemoryBackendAdapter):
         self.decay_lambda = decay_lambda
         self.k_hops = k_hops
         self.bulk = bulk
+        self.seed_mode = seed_mode
+        self.token_budget = token_budget
         self.name = {"pyo3": "thg_pyo3", "grpc_uds": "thg_grpc_uds", "grpc_tcp": "thg_grpc_tcp"}[transport]
         self._embedder = shared_embedder(embedding_dim)
         if self._embedder.dim != embedding_dim:
@@ -332,10 +336,10 @@ class ThgAdapter(MemoryBackendAdapter):
         e2e_start = time.perf_counter_ns()
         core_start = time.perf_counter_ns()
         hits: list[SearchHit] = []
+        kwargs: dict[str, Any] = {}
+        if self.temporal == "bitemporal" and known_at is not None:
+            kwargs["known_at"] = known_at
         if self._engine is not None:
-            kwargs: dict[str, Any] = {}
-            if self.temporal == "bitemporal" and known_at is not None:
-                kwargs["known_at"] = known_at
             if self.temporal == "none":
                 rows = self._engine.query_temporal(qbytes, target, self.decay_lambda, top_k, **kwargs)
             elif seed_labels:
@@ -345,39 +349,19 @@ class ThgAdapter(MemoryBackendAdapter):
             else:
                 rows = self._engine.query_temporal(qbytes, target, self.decay_lambda, top_k, **kwargs)
             core = time.perf_counter_ns() - core_start
-            ledger_by_id = {item["id"]: item for item in self._ledger}
-            for row in rows:
-                meta = ledger_by_id.get(row["id"], {})
-                participants = list(row.get("participants") or [])
-                recorded_at_ns = row.get("recorded_at_ns")
-                if recorded_at_ns is None:
-                    recorded_at_ns = meta.get("recorded_at_ns")
-                superseded_at_ns = row.get("superseded_at_ns")
-                if superseded_at_ns is None:
-                    superseded_at_ns = meta.get("superseded_at_ns")
-                hits.append(
-                    SearchHit(
-                        text=self._render_hit_text(
-                            row["id"],
-                            row.get("summary") or "",
-                            row.get("event_type") or "",
-                            participants,
-                            valid_from=row.get("valid_from"),
-                            valid_to=row.get("valid_to"),
-                            recorded_at_ns=recorded_at_ns,
-                        ),
-                        score=float(row.get("score") or 0.0),
-                        source_ids=[row["id"]],
-                        valid_from=row.get("valid_from"),
-                        valid_to=row.get("valid_to"),
-                        recorded_at_ns=recorded_at_ns,
-                        superseded_at_ns=superseded_at_ns,
-                        participants=participants,
-                    )
-                )
+            hits = self._hits_from_engine_rows(rows)
         else:
             hits, core = self._search_grpc(seed_labels, target, vector, top_k, known_at, known_at_ns, event_types, hops)
         hits = self._scope_hits(hits, scope)
+        if not hits and seed_labels:
+            # Empty traverse or session scoping can drop WAL facts; retry unseeded with the same clocks.
+            if self._engine is not None:
+                rows = self._engine.query_temporal(qbytes, target, self.decay_lambda, top_k, **kwargs)
+                hits = self._hits_from_engine_rows(rows)
+            else:
+                hits, core = self._search_grpc([], target, vector, top_k, known_at, known_at_ns, event_types, hops)
+            hits = self._scope_hits(hits, scope)
+        hits = self._trim_token_budget(hits)
         e2e = time.perf_counter_ns() - e2e_start
         self._stats.search_latencies_ns.append(core)
         self._stats.e2e_latencies_ns.append(e2e)
@@ -465,6 +449,40 @@ class ThgAdapter(MemoryBackendAdapter):
             parts.append(" | ".join(extras))
         return " | ".join(p for p in parts if p)
 
+    def _hits_from_engine_rows(self, rows: list[dict[str, Any]]) -> list[SearchHit]:
+        ledger_by_id = {item["id"]: item for item in self._ledger}
+        hits: list[SearchHit] = []
+        for row in rows:
+            meta = ledger_by_id.get(row["id"], {})
+            participants = list(row.get("participants") or [])
+            recorded_at_ns = row.get("recorded_at_ns")
+            if recorded_at_ns is None:
+                recorded_at_ns = meta.get("recorded_at_ns")
+            superseded_at_ns = row.get("superseded_at_ns")
+            if superseded_at_ns is None:
+                superseded_at_ns = meta.get("superseded_at_ns")
+            hits.append(
+                SearchHit(
+                    text=self._render_hit_text(
+                        row["id"],
+                        row.get("summary") or "",
+                        row.get("event_type") or "",
+                        participants,
+                        valid_from=row.get("valid_from"),
+                        valid_to=row.get("valid_to"),
+                        recorded_at_ns=recorded_at_ns,
+                    ),
+                    score=float(row.get("score") or 0.0),
+                    source_ids=[row["id"]],
+                    valid_from=row.get("valid_from"),
+                    valid_to=row.get("valid_to"),
+                    recorded_at_ns=recorded_at_ns,
+                    superseded_at_ns=superseded_at_ns,
+                    participants=participants,
+                )
+            )
+        return hits
+
     def _scope_hits(self, hits: list[SearchHit], session_id: str | None) -> list[SearchHit]:
         if not session_id:
             return hits
@@ -495,9 +513,22 @@ class ThgAdapter(MemoryBackendAdapter):
                 break
         return found[:8]
 
+    def _trim_token_budget(self, hits: list[SearchHit]) -> list[SearchHit]:
+        if not self.token_budget:
+            return hits
+        from hypergraph_evaluation.metrics_phase3 import context_token_count
+
+        kept: list[SearchHit] = []
+        for hit in hits:
+            candidate = kept + [hit]
+            if context_token_count([item.text for item in candidate]) > int(self.token_budget) and kept:
+                break
+            kept.append(hit)
+        return kept
+
     def _link_with_fallback(self, query: str) -> list[str]:
         seeds = self._link(query)
-        if len(seeds) >= 2:
+        if self.seed_mode != "hybrid" and len(seeds) >= 2:
             return seeds
         extra = self._hybrid_fallback_seeds(query)
         for entity_id in extra:

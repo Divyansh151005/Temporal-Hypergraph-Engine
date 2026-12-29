@@ -201,6 +201,56 @@ def test_phantom_leakage_and_stale_fact_rates():
     assert "n_phantom" not in skipped
 
 
+def test_paraphrase_overlap_detects_competitor_correction_leakage():
+    ledger = [
+        {
+            "id": "0",
+            "fact_id": "f0",
+            "text": "Priya Shah at Northbridge Bank recorded APPROVED_TRANSFER involving Priya Shah, Northbridge Bank, Helios Fund, OCC Desk.",
+            "superseded": True,
+            "superseded_as_of": 200,
+            "event_type": "TURN",
+        },
+        {
+            "id": "1",
+            "fact_id": "f1",
+            "text": "Correction: P. Shah retracted the earlier APPROVED_TRANSFER note; the CRO filed an updated record.",
+            "event_type": "CORRECTION",
+            "supersedes": "f0",
+        },
+    ]
+    phantom_q = {
+        "id": "phantom",
+        "gold": ledger[0]["text"],
+        "gold_ids": ["f0"],
+        "type": "phantom",
+        "phantom_probe": True,
+        "as_of": 100,
+        "known_at_ns": 10,
+        "text": "What was recorded about Northbridge Bank as of the original belief time?",
+    }
+    paraphrased = score_question(
+        phantom_q,
+        "P. Shah retracted the earlier APPROVED_TRANSFER note.",
+        [{
+            "text": "P. Shah retracted the earlier APPROVED_TRANSFER note, and the CRO filed an updated record on December 29, 2026.",
+            "source_ids": [],
+            "recorded_at_ns": None,
+        }],
+        ledger,
+    )
+    assert paraphrased["correction_leaked"] == 0.0
+    assert paraphrased["correction_overlap_leaked"] == 1.0
+    assert paraphrased["phantom_timestamps_present"] is False
+    summary = summarize([paraphrased], seed=7)
+    assert summary["phantom_turn_leakage_rate"]["unscored"] is True
+    assert summary["phantom_correction_overlap_rate"]["point"] == 1.0
+    assert paraphrased["exact_prefix_correction_leakage"] == 0.0
+    assert paraphrased["paraphrase_correction_leakage"] == 1.0
+    assert summary["paraphrase_correction_leakage_rate"]["point"] == 1.0
+    assert summary["exact_prefix_correction_leakage"]["point"] == 0.0
+
+
 def test_locomo_category_5_is_abstention_only():
     gold, trap = gold_answer({"category": 5, "answer": "decoy", "adversarial_answer": "Ada"})
     assert trap is True and gold == ""
@@ -239,3 +289,68 @@ def test_locomo_smoke_covers_all_five_categories(tmp_path: Path):
     trap = next(item for item in corpus["items"] if item["category"] == 5)
     assert trap["unanswerable"] is True
     assert trap["gold"] == ""
+
+
+def test_corporate_phantom_empty_when_appointment_valid_from_after_as_of(tmp_path):
+    """Helios extract dated the appointment 2024-03-01, after phantom as_of; empty is correct."""
+    from hypergraph_evaluation.adapters.thg import ThgAdapter
+
+    adapter = ThgAdapter(transport="pyo3", temporal="bitemporal")
+    adapter.reset(run_id="corp", storage_dir=tmp_path)
+    adapter.ingest_fact(
+        event_type="APPOINTED",
+        participants=["person:mateo_alvarez", "org:helios_robotics"],
+        valid_from=1_709_251_200,  # 2024-03-01, after phantom as_of 1_700_010_000
+        valid_to=None,
+        text="Mateo Alvarez was recorded as appointed involving Helios Robotics and EMEA, with the date 2024-03-01.",
+        fact_id="f-appointed",
+        session_id="corporate_org-1",
+    )
+    adapter.commit_ingest()
+    known_at = int(__import__("time").time()) + 5
+    result = adapter.search(
+        "What was recorded about Helios Robotics as of the original belief time?",
+        as_of=1_700_010_000,
+        known_at=known_at,
+        top_k=8,
+        session_id="corporate_org-1",
+    )
+    assert result.contexts == []
+    adapter.close()
+
+
+def test_align_correction_marks_retract_text():
+    from hypergraph_evaluation.adapters.base import Turn
+    from hypergraph_evaluation.tracks.track5 import _align_correction_facts
+
+    turns = [
+        Turn("corporate_org-1", "t0", "user", "Mateo Alvarez",
+             "Mateo Alvarez at Helios Robotics recorded APPOINTED.", 1_700_010_000, {}),
+        Turn("corporate_org-1", "t1", "user", "M. Alvarez",
+             "Correction: M. Alvarez retracted the earlier APPOINTED note.", 1_700_096_400, {"correction": True}),
+    ]
+    aligned = _align_correction_facts(
+        [{
+            "event_type": "APPOINTED",
+            "text": "Mateo Alvarez was appointed; Mateo Alvarez later retracted the earlier APPOINTED note.",
+            "valid_from": 1_709_251_200,
+        }],
+        turns,
+    )
+    assert aligned[0]["event_type"] == "CORRECTION"
+
+
+def test_rescore_track5_reads_saved_canary_and_reanswer():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[3] / "benchmarks" / "phase3" / "rescore_track5.py"
+    spec = importlib.util.spec_from_file_location("rescore_track5", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    corpus = generate_corpus("smoke", seed=7)
+    record = module._load_backend(list(module.DEFAULT_SOURCES), "hybrid_rag")
+    assert record is not None
+    scored = module.rescore_record(record, corpus)
+    assert scored["n"] == 21
+    assert "paraphrase_correction_leakage_rate" in scored

@@ -364,18 +364,46 @@ class LLM:
         messages = payload["messages"]
         system = messages[0]["content"] if messages else ""
         user = "\0".join(str(m.get("content") or "") for m in messages[1:]) if len(messages) > 1 else ""
+        input_hash = (
+            _extract_input_hash(messages[1]["content"] if len(messages) == 2 else user)
+            if self.role == "extract"
+            else hashlib.sha256(user.encode()).hexdigest()
+        )
+        hashed_prompt = hash_prompt(system, payload.get("schema"))
+        if self.role == "extract":
+            from .extract.cache_keys import extract_prompt_hash
+
+            hashed_prompt = extract_prompt_hash(system, payload.get("schema"))
         key = llm_cache_key(
             model=backend.label,
             base_url=config.base_url,
             role=self.role,
-            prompt_hash=hash_prompt(system, payload.get("schema")),
-            input_hash=_extract_input_hash(messages[1]["content"] if len(messages) == 2 else user)
-            if self.role == "extract"
-            else hashlib.sha256(user.encode()).hexdigest(),
+            prompt_hash=hashed_prompt,
+            input_hash=input_hash,
             temperature=float(payload.get("temperature") or 0.0),
             seed=payload.get("seed"),
         )
         return v2_path(config.cache_dir, key)
+
+    def _salvage_extract_path(self, backend: _Backend, payload: dict[str, Any]) -> Path | None:
+        config = backend.config
+        if self.role != "extract" or config.cache_dir is None:
+            return None
+        from .extract.cache_keys import salvage_extract_cache_path
+
+        messages = payload["messages"]
+        system = messages[0]["content"] if messages else ""
+        user = messages[1]["content"] if len(messages) == 2 else "\0".join(str(m.get("content") or "") for m in messages[1:])
+        return salvage_extract_cache_path(
+            config.cache_dir,
+            model=backend.label,
+            base_url=config.base_url,
+            system=system,
+            schema=payload.get("schema"),
+            input_hash=_extract_input_hash(user),
+            temperature=float(payload.get("temperature") or 0.0),
+            seed=payload.get("seed"),
+        )
 
     def _v1_cache_path(self, backend: _Backend, payload: dict[str, Any]) -> Path | None:
         config = backend.config
@@ -599,11 +627,22 @@ class LLM:
         paths = [self._cache_path(b, payload(b)) for b in self._backends]
         v1_paths = [self._v1_cache_path(b, payload(b)) for b in self._backends]
         for backend, path, legacy in zip(self._backends, paths, v1_paths):
-            for candidate in (path, legacy):
-                if candidate is not None and candidate.exists():
-                    result, meta = unwrap_cache_record(read_json(candidate))
-                    LEDGER.record_hit(self.role, equiv_usd=float(meta.get("cost_usd") or 0.0))
-                    return result, backend.label
+            candidates = [path, legacy]
+            hit = next((candidate for candidate in candidates if candidate is not None and candidate.exists()), None)
+            if hit is None and self.role == "extract":
+                hit = self._salvage_extract_path(backend, payload(backend))
+            if hit is not None and hit.exists():
+                result, meta = unwrap_cache_record(read_json(hit))
+                LEDGER.record_hit(self.role, equiv_usd=float(meta.get("cost_usd") or 0.0))
+                if path is not None and hit != path and not path.exists():
+                    write_v2(
+                        path,
+                        result,
+                        usage=meta.get("usage") if isinstance(meta.get("usage"), dict) else None,
+                        cost_usd=float(meta.get("cost_usd") or 0.0),
+                        served_model=str(meta.get("served_model") or backend.label),
+                    )
+                return result, backend.label
 
         live = [b for b in self._backends if not math.isinf(b.available_at)]
         if live and not any(self._ready(b) for b in live):
@@ -750,11 +789,9 @@ def prompt_tokens_details_dict(details: Any) -> dict[str, Any]:
 
 ANSWER_SYSTEM_PROMPT = (
     "Answer using only the provided context. Reply with JSON {\"answer\": ...}. "
-    "Extract or synthesize the answer whenever the context contains supporting facts, "
-    "including structured relation, participants, or summary lines. "
-    "Abstain only when the context genuinely lacks the answer. "
-    "When abstaining, prefer a short natural reply such as \"The context does not mention this.\" "
-    "A bare UNKNOWN is also acceptable."
+    "Extract or synthesize the answer whenever the context contains any supporting fact, "
+    "participant, relation, date, or structured line. "
+    "Abstain with a brief factual statement or UNKNOWN only when the context has zero supporting evidence."
 )
 
 

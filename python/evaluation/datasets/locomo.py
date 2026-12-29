@@ -97,6 +97,7 @@ def load_locomo(path: Path, *, split: str = "smoke") -> dict[str, Any]:
                 "question": qa.get("question") or "",
                 "gold": gold,
                 "unanswerable": unanswerable or int(qa.get("category") or 0) == 5,
+                "evidence": list(qa.get("evidence") or []),
                 "turns": turns,
             })
     return {"name": "locomo", "split": split, "items": items, "n_items": len(items)}
