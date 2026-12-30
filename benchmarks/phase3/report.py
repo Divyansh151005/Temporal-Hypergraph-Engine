@@ -21,6 +21,26 @@ if str(EVAL_ROOT) not in sys.path:
     sys.path.insert(0, str(EVAL_ROOT))
 
 
+BACKEND_ORDER = (
+    "thg_pyo3",
+    "thg_grpc_tcp",
+    "thg_grpc_uds",
+    "hybrid_rag",
+    "full_context",
+    "graphiti",
+    "cognee",
+    "mem0",
+    "networkx",
+    "networkx_temporal",
+    "faiss",
+    "faiss_hnsw",
+    "bm25_dense",
+    "falkor",
+    "lancedb",
+)
+_BACKEND_RANK = {name: index for index, name in enumerate(BACKEND_ORDER)}
+
+
 def load_records(directory: Path) -> list[dict[str, Any]]:
     records = []
     for path in sorted(directory.glob("track*_*.json")):
@@ -28,6 +48,19 @@ def load_records(directory: Path) -> list[dict[str, Any]]:
             continue
         records.append(json.loads(path.read_text()))
     return records
+
+
+def sort_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def key(rec: dict[str, Any]) -> tuple[int, int, str, str]:
+        track = str(rec.get("track") or "")
+        backend = str(rec.get("backend") or "")
+        try:
+            track_rank = int(track)
+        except ValueError:
+            track_rank = 99
+        return (track_rank, _BACKEND_RANK.get(backend, len(BACKEND_ORDER)), backend, track)
+
+    return sorted(records, key=key)
 
 
 def fmt_ci(metric: Any) -> str:
@@ -94,6 +127,7 @@ def _is_track2_full_context_limit(rec: dict[str, Any]) -> bool:
 
 
 def render(records: list[dict[str, Any]], source: Path) -> str:
+    records = sort_records(records)
     lines = [
         "# Phase 3 Benchmark Report",
         "",
@@ -449,6 +483,7 @@ def main() -> int:
                 records = [row for row in records if (str(row.get("track")), str(row.get("backend"))) != key]
             seen.add(key)
             records.append(rec)
+    records = sort_records(records)
     source = Path(", ".join(str(path) for path in indirs))
     text = render(records, source)
     out = Path(args.out)

@@ -74,3 +74,28 @@ def test_track5_notes_explain_retrieval_zeros_and_overlap():
     assert "exact_prefix_leakage" in header
     assert "Judge" in header
     assert "phantom_correction_overlap_rate" not in header
+
+
+def test_report_rows_sort_by_track_then_backend_order():
+    report = _load_report()
+    records = [
+        {"track": "5", "backend": "hybrid_rag", "status": "ok", "metrics": {"f1": {"point": 0.3, "low": 0.2, "high": 0.4, "n": 21}}},
+        {"track": "1", "backend": "mem0", "status": "ok", "metrics": {"f1": {"point": 0.2, "low": 0.1, "high": 0.3, "n": 16}}},
+        {"track": "1", "backend": "thg_pyo3", "status": "ok", "metrics": {"f1": {"point": 0.1, "low": 0.0, "high": 0.2, "n": 16}}},
+        {"track": "6", "backend": "falkor", "status": "ok", "metrics": {"f1": {"point": 0.18, "low": 0.17, "high": 0.20, "n": 40}}},
+        {"track": "5", "backend": "thg_pyo3", "status": "ok", "metrics": {"f1": {"point": 0.26, "low": 0.13, "high": 0.39, "n": 15}}},
+        {"track": "1", "backend": "cognee", "status": "ok", "metrics": {"f1": {"point": 0.21, "low": 0.06, "high": 0.38, "n": 16}}},
+    ]
+    ordered = [(rec["track"], rec["backend"]) for rec in report.sort_records(records)]
+    assert ordered == [
+        ("1", "thg_pyo3"),
+        ("1", "cognee"),
+        ("1", "mem0"),
+        ("5", "thg_pyo3"),
+        ("5", "hybrid_rag"),
+        ("6", "falkor"),
+    ]
+    text = report.render(records, Path("results/phase3/smoke"))
+    headline = [line for line in text.splitlines() if line.startswith("| ") and not line.startswith("| Track |") and not line.startswith("|---")]
+    rows = [line.split("|")[1].strip() + ":" + line.split("|")[2].strip() for line in headline[:6]]
+    assert rows == ["1:thg_pyo3", "1:cognee", "1:mem0", "5:thg_pyo3", "5:hybrid_rag", "6:falkor"]
