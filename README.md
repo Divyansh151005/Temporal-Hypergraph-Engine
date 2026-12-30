@@ -317,7 +317,7 @@ To run it yourself, follow the Quickstart below.
 The prebuilt image serves gRPC on `localhost:50051`; no Rust toolchain needed.
 
 ```bash
-docker run -d -p 50051:50051 ghcr.io/divyansh151005/temporal-hypergraph-server:2.0.1
+docker run -d -p 50051:50051 ghcr.io/divyansh151005/temporal-hypergraph-server:2.1.0
 ```
 
 Add `-v thg-data:/data` to keep data across restarts and `-e HYPERGRAPH_API_KEY=your_key` to require a key. To build from source instead, run `docker build -t temporal-hypergraph-server .` or `cargo run --release -p grpc-server --bin hypergraph-server -- --data-dir ./data`.

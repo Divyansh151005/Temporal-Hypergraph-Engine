@@ -85,12 +85,12 @@ def test_track5_notes_explain_retrieval_zeros_and_overlap():
     assert "Ingest vs extract `call×`" in text
     assert "440/19 = 23.2×" in text
     assert "419/19 = 22.1×" in text
-    assert "424/29 = 14.6×" in text
+    assert "426/29 = 14.7×" in text
     assert "388/29 = 13.4×" in text
     assert "Total-call footnote" in text
     assert "460/39 = 11.8×" in text
     assert "439/39 = 11.3×" in text
-    assert "444/49 = 9.1×" in text
+    assert "446/49 = 9.1×" in text
     assert "408/49 = 8.3×" in text
     assert "load_beam` does not mark them `unanswerable`" in text
     assert "December 30, 2026" in text

@@ -1,4 +1,4 @@
-Title: Show HN: Temporal Hypergraph Engine – A lock-free temporal graph in Rust
+Title: Show HN: Temporal Hypergraph Engine v2.1.0 – A lock-free temporal graph in Rust
 
 URL: https://temporal-hypergraph-web.onrender.com/
 
@@ -11,39 +11,101 @@ I built Temporal Hypergraph Engine, a lock-free temporal hypergraph database wri
 Live site (interactive demo): https://temporal-hypergraph-web.onrender.com/
 Code: https://github.com/Divyansh151005/Temporal-Hypergraph-Engine
 
-I am a solo developer. I built the engine primarily on my M3 Apple Silicon laptop, and leaned on Kaggle's free T4 GPUs for the heavy-VRAM vLLM offloader soak testing that my laptop could not run.
+I am a solo developer. Engine work ran on my M3 laptop; Track 0 scale numbers below are from Google Colab (2 vCPU / 12 GiB, Tesla T4, `rustc 1.101.0`).
 
 Why I built it
 
 - LLM KV-caches grow endlessly. Long-running agents and serving stacks keep accumulating context, and GPU memory is the most expensive place to keep cold blocks. I wanted a tier that could take blocks off the GPU and restore them bit-exact, and decide what to evict using the same notion of "staleness" as the memory layer.
 - Traditional graph libraries like NetworkX are too slow for temporal, point-in-time traversals. If every hop has to check a validity window, doing that in Python per edge adds up fast. If you skip it and filter at the end, the traversal has already walked through superseded facts and pulled in neighbours it should never have reached.
-- Existing vector databases lose graph structure. Cosine similarity cannot tell you which of two near-identical facts was true in March, and it cannot follow a three-hop chain. In my benchmarks, exact FAISS returned stale facts more than half the time.
+- Existing vector databases lose graph structure. Cosine similarity cannot tell you which of two near-identical facts was true in March, and it cannot follow a three-hop chain.
 
 The engineering
 
 - Readers never take a lock. The graph is published as an immutable snapshot behind an ArcSwap. Writers group-commit a batch to a WAL, apply it to a copy-on-write paged arena, and publish the new snapshot with a single atomic pointer swap.
-- Temporal validity is checked inside the traversal loop. A hyperedge whose [valid_from, valid_to) window does not contain the query's as_of time is neither returned nor expanded.
-- Ranking uses a SIMD exponential time decay (8 lanes via wide::f32x8, AVX on x86_64 and NEON on aarch64).
-- The PyO3 bindings release the GIL on every call and take embeddings through the buffer protocol. The KV offloader copies straight between a tensor's memory (via data_ptr()) and 64-byte-aligned append-only mmap segments, with no intermediate Python buffers.
+- Temporal validity is checked inside the traversal loop. A hyperedge whose `[valid_from, valid_to)` window does not contain the query's `as_of` time is neither returned nor expanded. `known_at_ns` adds the second time axis.
+- Ranking uses a SIMD exponential time decay (8 lanes via `wide::f32x8`, AVX on x86_64 and NEON on aarch64).
+- The PyO3 bindings release the GIL on every call and take embeddings through the buffer protocol. The KV offloader copies straight between a tensor's memory (via `data_ptr()`) and 64-byte-aligned mmap segments, with file-backed segment compaction.
 
 The numbers
 
-- Ingestion: 10 million hyperedges in 85.6 s (~117K edges/sec sustained, 227K/s peak) on a 4-core CPU, peaking at just 3.2 GiB of RAM. This run was on a Kaggle instance's CPU, because my 8 GiB laptop starts paging around 3M edges.
-- Latency: an 8x to 9.5x median latency advantage over NetworkX for 3-hop queries (100K entities, 500K facts, 1,000 questions; 2.95 ms p50 against 23.7 ms for temporally filtered NetworkX and 27.8 ms for naive BFS), with 0% stale facts.
-- Soak test: 500 vLLM generations of Qwen2.5-1.5B on a T4, with a 32-block offload/restore every 10 generations. All 1,600 blocks came back bit-exact, VRAM grew by 0 B, and anonymous heap stayed flat (about 0.2 MiB of growth). Resident memory does grow with file-backed pages that track the KV data appended to the segments, which is why file-backed segment compaction is my immediate roadmap priority for v2.1.0.
+Track 0, Colab 2 vCPU / 12 GiB T4, `rustc 1.101.0`:
 
-What is not done yet, so you do not have to find it: the offloader is not yet registered as a vLLM KV connector (you call it from your own serving code), the benchmark data is synthetic, and the read p99 is worse than flat vector search because of snapshot reclamation on the read path. All of this, plus the full methodology, is in the README and the whitepaper in the repo.
+- Clean `a4768ab` 10M bulk ingest: `96,085` edges/s memory-bulk, `92,507` edges/s WAL-buffered.
+- `d4a4a90` 500-iter Qwen2.5-1.5B soak: file-backed RSS growth `+630.2 -> +51.9 MiB`, throughput `39.32 -> 53.44 tok/s`, KV records `1,600 -> 130`, 4 auto compactions, 0 mismatches.
+- `d4a4a90` 100K/500K temporal bench: hypergraph p50 `3.664 ms`, stale `0.0`.
+- `d4a4a90` chaos: 7 SIGKILL cycles, `0` torn bytes, PASS.
+
+Track 6 local storage microbench, indexed FalkorDBLite vs in-process THG:
+
+- `thg_pyo3`: F1 `0.187`, recall `0.748`, stale `0.000`, p50 `0.107 ms`, p95 `0.470 ms`, p99 `1.138 ms`, Jaccard vs `networkx_temporal` `0.992`.
+- `falkor`: F1 `0.187`, recall `0.748`, stale `0.000`, p50 `2.430 ms`, p95 `19.996 ms`, p99 `22.644 ms`, Jaccard vs `networkx_temporal` `1.000`.
+- Latency ratios `falkor / thg_pyo3`: p50 `2.430/0.107 = 22.7×`, p95 `19.996/0.470 = 42.5×`, p99 `22.644/1.138 = 19.9×`. Jaccard is not the same: both are scored against `networkx_temporal`, and THG is `0.992` while indexed FalkorDBLite is `1.000`.
+
+Conversational / public smoke, unified `hybrid_k24_b2000` retrieval:
+
+Track 1 LoCoMo `n=20`:
+
+| Backend | F1 | Judge | Cat 5 |
+|---|---|---|---|
+| thg_pyo3 | 0.198 | 0.400 | 1.000 |
+| mem0 | 0.221 | 0.400 | 1.000 |
+| cognee | 0.194 | 0.250 | 0.750 |
+
+Track 2 LongMemEval `n=12`: `thg_pyo3` F1 `0.506`, Judge `0.917` (`11/12`); `full_context` Judge `0.917`; `hybrid_rag` Judge `0.167`.
+
+Track 3 BEAM `n=20`:
+
+| Backend | F1 | Judge | 1-0 abstention |
+|---|---|---|---|
+| thg_pyo3 | 0.267 | 0.500 | yes |
+| mem0 | 0.258 | 0.300 | no |
+| cognee | 0.260 | 0.550 | no |
+
+Track 5 bitemporal `n=21`:
+
+| Backend | F1 | Judge | exact_prefix | paraphrase | stale |
+|---|---|---|---|---|---|
+| thg_grpc_tcp | 0.375 | 0.381 | 0.000 | 0.000 | 0.000 |
+| mem0 | 0.383 | 0.429 | 0.000 | 0.800 | 0.762 |
+| cognee | 0.397 | 0.333 | 0.000 | 1.000 | 0.333 |
+
+Ingest vs extract `call×` is competitor ingest calls divided by THG extract calls:
+
+- Track 1: cognee `440/19 = 23.2×`, mem0 `419/19 = 22.1×`.
+- Track 3: cognee `426/29 = 14.7×`, mem0 `388/29 = 13.4×`.
+- Total-call footnote (`ingest+answer` vs `extract+answer`): Track 1 cognee `11.8×`, mem0 `11.3×`; Track 3 cognee `9.1×`, mem0 `8.3×`.
+
+Mem0 date hallucination: Track 5 retrieved `December 29, 2026` on at least one probe. Track 3 injected wall-clock `December 30, 2026` into 1 Chat 1 memory and 2 Chat 2 memories.
+
+Context compression, `o200k_base` vs `o200k_base` only (live `full_context` mean / offline TABLE `hybrid_k24_b2000`):
+
+- Track 1: `12554.0 / 1917.2 = 6.5×`
+- Track 2: `101139.7 / 1953.4 = 51.8×`
+- Track 3: `115264.5 / 1942.5 = 59.3×`
+- Track 4: `202010.0 / 1947.2 = 103.7×`
+
+Public-track `mean ctx words` are whitespace counts and are not divided by these `o200k_base` totals.
+
+Honest limitations
+
+- Smoke sample sizes are small: Track 2 `n=12`, Tracks 1/3/4 `n=20`, Track 5 `n=21`.
+- Track 4 dense encyclopedic extraction is unstable: unified Judge `0.050` (`1/20`), earlier `stage_a_minilm_final` `0.450` (`9/20`), versus `hybrid_rag` `0.750` and `full_context` `0.950`.
+- Track 3 `load_beam` does not mark `1-0 / 1-1 / 2-0 / 2-1` as `unanswerable`, so those abstention items are F1-scored. Only `thg_pyo3` abstained on `1-0`.
+- Colab 2-vCPU reader p99 climbs at 16–64 threads because those readers oversubscribe the host.
+- Track 5 `d4a4a90` competitor stale `0.000` used prefix-only matching and missed empty `source_ids`. Published HEAD `stale_fact_rate` uses overlap matching on the live extract ledger.
+
+What is not done yet: the offloader is not yet registered as a vLLM KV connector, Track 4 graph extraction on dense prose is still weak, and crates.io publishing is deferred because `engine-core` is taken and still needs a rename.
 
 The website
 
-The site has a bespoke "Transit Diagram" UI. Facts are drawn as lines and stations like a transit map, and you can scrub a timeline to watch a point-in-time traversal change: superseded edges drop out, and the path the query is allowed to take redraws as of the moment you pick.
+The site has a bespoke "Transit Diagram" UI. Facts are drawn as lines and stations like a transit map, and you can scrub a timeline to watch a point-in-time traversal change.
 
 The ask
 
-- Try the SDKs: pip install hypergraph-client (or hypergraph-engine-native for in-process use), and npm install @temporal-hypergraph/sdk for TypeScript. A prebuilt server is one docker run away.
-- Review the Rust core, especially the ArcSwap snapshot publishing in engine-core and the WAL recovery logic. That is where I would most like a second pair of eyes.
+- Try the SDKs: pip install hypergraph-client (or hypergraph-engine-native for in-process use), and npm install @temporal-hypergraph/sdk for TypeScript.
+- Review the Rust core, especially ArcSwap snapshot publishing, WAL recovery, and `known_at` isolation.
 - Tell me what you think of the architecture. If a benchmark baseline looks unfair, or you know a workload where this design falls over, I would rather hear it now.
 
-License note: v2.0.0 is under SSPL-1.0. You can use, modify and self-host it for free; the restriction is on offering it as a competing managed database service. Versions 1.0.1 and earlier remain MIT OR Apache-2.0.
+License note: v2.1.0 core engine releases are BUSL-1.1, converting to Apache-2.0 four years after publish. Wire protocol and client SDKs are Apache-2.0. Published v2.0.0–v2.0.1 artifacts remain SSPL-1.0 as published. Versions 1.0.1 and earlier remain MIT OR Apache-2.0.
 
 Thanks for reading. I will be in the comments.
