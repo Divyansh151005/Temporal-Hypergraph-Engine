@@ -1,6 +1,6 @@
 # Phase 3 Benchmark Report
 
-Generated 2026-12-30T09:18:09+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/report_canary, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/track6_falkor_smoke, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/phase35_unified`.
+Generated 2026-12-30T13:36:03+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/report_canary, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/track6_falkor_smoke, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/phase35_unified, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/stage_b_t3_beam`.
 Every number below is read from measured result JSON. Missing backends are omitted or marked `not_run`.
 
 | Track | Backend | Status | Oracle | Storage-layer | known_at | subsecond known_at | Metric |
@@ -17,6 +17,8 @@ Every number below is read from measured result JSON. Missing backends are omitt
 | 3 | thg_pyo3 | ok | False | False | True | False | F1 0.267 [0.201, 0.337] |
 | 3 | hybrid_rag | ok | False | False | False | False | F1 0.326 [0.239, 0.418] |
 | 3 | full_context | ok | False | False | False | False | F1 0.332 [0.255, 0.422] |
+| 3 | cognee | ok | False | False | False | False | F1 0.260 [0.196, 0.335] |
+| 3 | mem0 | ok | False | False | False | False | F1 0.258 [0.195, 0.319] |
 | 4 | thg_pyo3 | ok | False | False | True | False | F1 0.079 [0.034, 0.128] |
 | 4 | hybrid_rag | ok | False | False | False | False | F1 0.217 [0.145, 0.293] |
 | 4 | full_context | ok | False | False | False | False | F1 0.244 [0.176, 0.318] |
@@ -54,6 +56,8 @@ Every number below is read from measured result JSON. Missing backends are omitt
 | 3 | thg_pyo3 | 0.267 [0.201, 0.337] | 0.500 | — | 832.9 | words |
 | 3 | hybrid_rag | 0.326 [0.239, 0.418] | 0.600 | — | 1914.9 | words |
 | 3 | full_context | 0.332 [0.255, 0.422] | 0.500 | — | 115264.5 | o200k_base |
+| 3 | cognee | 0.260 [0.196, 0.335] | 0.550 | — | 61.1 | words |
+| 3 | mem0 | 0.258 [0.195, 0.319] | 0.300 | — | 334.1 | words |
 | 4 | thg_pyo3 | 0.079 [0.034, 0.128] | 0.050 | — | 793.1 | words |
 | 4 | hybrid_rag | 0.217 [0.145, 0.293] | 0.750 | — | 4599.0 | words |
 | 4 | full_context | 0.244 [0.176, 0.318] | 0.950 | — | 202010.0 | o200k_base |
@@ -120,6 +124,10 @@ Every number below is read from measured result JSON. Missing backends are omitt
 - Tracks 1–4 `mean ctx words` are whitespace `SearchResult.tokens` (`len(text.split())`) for THG, `hybrid_rag`, and competitors. `full_context` and Track 5 use tiktoken `o200k_base`. Public-track `904` words is not comparable to offline TABLE `1,917` `o200k_base` tokens.
 - Track 2 `thg_pyo3` and `full_context` both hit `11/12` Judge (`0.917`). The `thg_pyo3` F1 drop (`0.723` → `0.506`) came from longer phrasing (`5.75` → `8.75` words) over wider `k=24` context.
 - Track 4 encyclopedic prose extraction remains a current limitation of graph extraction on dense documents. `stage_a_minilm_final` Judge was `9/20`; the unified `1,282`-edge extract scored `1/20` because retrieved context missed the specific answer facts despite loose `0.600` token-overlap coverage. Unified `hybrid_rag` Judge is `0.750` and `full_context` is `0.950`.
+- Ingest vs extract `call×` is competitor ingest calls (`live_calls + cache_hits` on `competitor_internal`) divided by THG extract calls. Track 1: `cognee` `440/19 = 23.2×`, `mem0` `419/19 = 22.1×`. Track 3: `cognee` `424/29 = 14.6×`, `mem0` `388/29 = 13.4×`.
+- Total-call footnote (`ingest+answer` vs `extract+answer`): Track 1 `cognee` `460/39 = 11.8×`, `mem0` `439/39 = 11.3×`; Track 3 `cognee` `444/49 = 9.1×`, `mem0` `408/49 = 8.3×`.
+- Track 3 BEAM smoke items `1-0 / 1-1 / 2-0 / 2-1` are abstention questions, but `load_beam` does not mark them `unanswerable`, so they are F1-scored against gold “there is no information…”. `thg_pyo3` was the only backend abstaining on `1-0`; `cognee` abstained on `2-1`; `mem0` abstained on none of the four.
+- Track 3 Mem0 injected wall-clock `December 30, 2026` into 1 Chat 1 memory and 2 Chat 2 memories, repeating the Track 5 `December 29, 2026` date hallucination.
 - Competitor scores are omitted unless that backend actually ran.
 - Pricing tables must be re-verified before any paid run.
 
