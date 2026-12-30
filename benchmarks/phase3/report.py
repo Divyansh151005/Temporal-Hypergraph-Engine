@@ -126,6 +126,85 @@ def _is_track2_full_context_limit(rec: dict[str, Any]) -> bool:
     )
 
 
+def _mean_context(rec: dict[str, Any]) -> float | None:
+    rows = [row for row in rec.get("per_query") or [] if not row.get("excluded_from_headline")]
+    values = [float(row.get("context_tokens") or 0.0) for row in rows]
+    if not values:
+        metrics = rec.get("metrics") or {}
+        tokens = metrics.get("mean_context_tokens")
+        return float(tokens) if isinstance(tokens, (int, float)) else None
+    return float(sum(values) / len(values))
+
+
+def _context_unit(rec: dict[str, Any]) -> str:
+    if str(rec.get("track")) == "5" or rec.get("backend") == "full_context":
+        return "o200k_base"
+    return "words"
+
+
+def _fmt_point(metric: Any) -> str:
+    if isinstance(metric, dict) and "point" in metric:
+        return f"{float(metric['point']):.3f}"
+    try:
+        return f"{float(metric):.3f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _canary_live_ledger(scenario: dict[str, Any]) -> list[dict[str, Any]]:
+    from hypergraph_evaluation.adapters.base import Turn
+    from hypergraph_evaluation.extract.pipeline import heuristic_extract
+    from hypergraph_evaluation.tracks.track5 import _align_correction_facts
+
+    turns = [
+        Turn(**{k: turn[k] for k in ("session_id", "turn_id", "role", "speaker", "text", "timestamp", "metadata")})
+        for turn in scenario["turns"]
+    ]
+    facts = _align_correction_facts(heuristic_extract(turns), turns)
+    correction_turns = [turn for turn in turns if (turn.metadata or {}).get("correction")]
+    correction_ts = int(correction_turns[0].timestamp) if correction_turns else None
+    ledger: list[dict[str, Any]] = []
+    for fact in facts:
+        row = {**fact, "id": fact["fact_id"], "superseded": False}
+        ledger.append(row)
+        if fact["event_type"] == "CORRECTION" and len(ledger) >= 2:
+            previous = ledger[-2]
+            previous["superseded"] = True
+            previous["superseded_as_of"] = correction_ts if correction_ts is not None else row.get("valid_from")
+    return ledger
+
+
+def _canary_overlap_stale_rates() -> dict[str, float]:
+    """Re-score untouched d4a4a90 canary competitor contexts with HEAD overlap matching."""
+    canary = REPO_ROOT / "results" / "phase3" / "report_canary"
+    try:
+        from hypergraph_evaluation.track5.generate import generate_corpus
+        from hypergraph_evaluation.track5.score import stale_fact_returned
+    except ImportError:
+        return {}
+    if not canary.is_dir():
+        return {}
+    corpus = generate_corpus("smoke", seed=7)
+    questions = {row["id"]: row for row in corpus["questions"]}
+    scenarios = {row["id"]: row for row in corpus["scenarios"]}
+    rates: dict[str, float] = {}
+    for backend in ("graphiti", "cognee", "mem0"):
+        path = canary / f"track5_{backend}.json"
+        if not path.is_file():
+            continue
+        record = json.loads(path.read_text())
+        scores: list[float] = []
+        for saved in record.get("per_query") or []:
+            question = questions.get(saved.get("id") or "")
+            if not question:
+                continue
+            ledger = _canary_live_ledger(scenarios[question["scenario_id"]])
+            scores.append(stale_fact_returned(question, list(saved.get("contexts") or []), ledger))
+        if scores:
+            rates[backend] = float(sum(scores) / len(scores))
+    return rates
+
+
 def render(records: list[dict[str, Any]], source: Path) -> str:
     records = sort_records(records)
     lines = [
@@ -164,9 +243,23 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
             f"| {rec.get('track')} | {rec.get('backend')} | {rec.get('status', 'ok')} | "
             f"{rec.get('oracle')} | {rec.get('storage_layer')} | {rec.get('known_at_supported')} | {subsecond} | {cell} |"
         )
+    lines += ["", "## Tracks 1–4 retrieval table", ""]
+    lines.append("| Track | Backend | F1 | Judge | Cat 5 | mean ctx | unit |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for rec in records:
+        if str(rec.get("track")) not in {"1", "2", "3", "4"} or rec.get("status") == "not_run":
+            continue
+        metrics = rec.get("metrics") or {}
+        mean_ctx = _mean_context(rec)
+        ctx_cell = f"{mean_ctx:.1f}" if mean_ctx is not None else "—"
+        cat5 = _fmt_point(metrics.get("category5_abstention")) if str(rec.get("track")) == "1" else "—"
+        lines.append(
+            f"| {rec.get('track')} | {rec.get('backend')} | {fmt_ci(metrics.get('f1'))} | "
+            f"{_fmt_point(metrics.get('judge_correct'))} | {cat5} | {ctx_cell} | {_context_unit(rec)} |"
+        )
     lines += ["", "## Track 5 bitemporal table", ""]
     lines.append(
-        "| Backend | n scored | F1 full | F1 matched-15 | Judge | phantom_turn_leakage_rate | exact_prefix_leakage | paraphrase_correction_leakage_rate | stale_fact_rate | mean_context_tokens |"
+        "| Backend | n scored | F1 full | F1 matched-15 | Judge | phantom_turn_leakage_rate | exact_prefix_leakage | paraphrase_correction_leakage_rate | stale_fact_rate | mean_context_tokens (o200k_base) |"
     )
     lines.append("|---|---|---|---|---|---|---|---|---|---|")
     for rec in records:
@@ -226,13 +319,22 @@ def render(records: list[dict[str, Any]], source: Path) -> str:
     lines.append("- Track 5 competitor hits often lack `source_ids` and `recorded_at_ns`. Paraphrased memories can bypass the 40-character matcher, so phantom/stale `0.000` is not evidence of no leakage. Those stores are `unscored` on timestamp leakage; overlap diagnostics are recorded separately.")
     lines.append("- Track 5 phantom probes ask what was recorded as of the original belief time, with the later correction already ingested.")
     lines.append("- Track 5 `full_context` and `hybrid_rag` can show `0.000` phantom correction leakage with a high `stale_fact_rate`. `full_context` phantom `as_of` excludes the later correction turn, so the retrieved context is only the original turn. `hybrid_rag` phantom `as_of` is the last turn, so the correction was eligible, but `top_k=3` returned the original turn plus two later “timeline still holds” turns and missed the `Correction:` / `retract` text. Those zeros are retrieval artifacts, not bitemporal isolation.")
-    lines.append("- Track 5 `full_context` and `hybrid_rag` report `0.000` `paraphrase_correction_leakage_rate` alongside `0.762` / `0.619` `stale_fact_rate` because phantom `as_of` retrieval can miss the correction, while later as-of queries still retrieve the superseded original turn.")
+    lines.append("- Track 5 `full_context` and `hybrid_rag` report `0.000` `paraphrase_correction_leakage_rate` alongside `0.762` `stale_fact_rate` because phantom `as_of` retrieval can miss the correction, while later as-of queries still retrieve the superseded original turn.")
     lines.append("- Track 5 `stale_fact_rate` is the fraction of scored queries returning a fact already superseded at the query as-of time. It is computed over all 21 queries, not phantom-only, which is why later as-of/nary/abs queries can keep stale high after the correction timestamp.")
+    lines.append("- Track 5 published `stale_fact_rate` uses HEAD `_overlap_fact` matching on the live extract ledger. `d4a4a90` raw competitor tables previously reported `0.000` because prefix-only matching missed empty `source_ids`.")
+    canary_overlap = _canary_overlap_stale_rates()
+    if canary_overlap:
+        bits = ", ".join(f"`{name}` {rate:.3f}" for name, rate in canary_overlap.items())
+        lines.append(f"- Re-scoring untouched `d4a4a90` canary competitor contexts with the HEAD overlap matcher yields {bits}.")
     lines.append("- Track 5 `phantom_correction_overlap_rate` is lexical/token overlap at the 0.5 token threshold, not timestamp leakage and not a `known_at` leak. Offline Track 5 TABLE `phantom=0.800` was that overlap rate: the original `APPROVED_TRANSFER` hit shares `Shah` / `APPROVED_TRANSFER` tokens with the correction.")
     lines.append("- Track 5 Mem0 retrieved `December 29, 2026` on at least one probe. That string is an observed hallucination, not a competitor prompt patch.")
     lines.append("- Track 5 `hybrid_rag` headline retrieval uses `top_k=3`; phantom correction leakage at `top_k=1` and `top_k=3` is recorded in the result JSON.")
-    lines.append("- This smoke table keeps the `d4a4a90` answer prompt. A HEAD-prompt rerun waits until every Track 5 backend, including Stage B competitors, is re-answered together.")
+    lines.append("- This smoke table is the unified `phase35_unified` rerun: HEAD `99de956` answer prompt and `hybrid_k24_b2000` retrieval (`seed_mode=hybrid`, `token_budget=2000`, `top_k=24`).")
+    lines.append("- Track 5 `thg_grpc_tcp` scores `0.000` on `exact_prefix_leakage`, `paraphrase_correction_leakage_rate`, and `stale_fact_rate` with Judge `0.381`. `mem0` Judge `0.429` leaks `0.800` retractions and scores `0.762` stale. `cognee` leaks `1.000` paraphrase and `0.333` stale. `graphiti` scores Judge `0.095` and stale `0.238`.")
     lines.append("- Track 5 `mean_context_tokens` counts retrieved context with tiktoken `o200k_base`.")
+    lines.append("- Tracks 1–4 `mean ctx words` are whitespace `SearchResult.tokens` (`len(text.split())`) for THG, `hybrid_rag`, and competitors. `full_context` and Track 5 use tiktoken `o200k_base`. Public-track `904` words is not comparable to offline TABLE `1,917` `o200k_base` tokens.")
+    lines.append("- Track 2 `thg_pyo3` and `full_context` both hit `11/12` Judge (`0.917`). The `thg_pyo3` F1 drop (`0.723` → `0.506`) came from longer phrasing (`5.75` → `8.75` words) over wider `k=24` context.")
+    lines.append("- Track 4 encyclopedic prose extraction remains a current limitation of graph extraction on dense documents. `stage_a_minilm_final` Judge was `9/20`; the unified `1,282`-edge extract scored `1/20` because retrieved context missed the specific answer facts despite loose `0.600` token-overlap coverage. Unified `hybrid_rag` Judge is `0.750` and `full_context` is `0.950`.")
     lines.append("- Competitor scores are omitted unless that backend actually ran.")
     lines.append("- Pricing tables must be re-verified before any paid run.")
     if any(_is_track2_full_context_limit(rec) for rec in records):
@@ -360,6 +462,7 @@ def render_colab_track0(repo_root: Path) -> list[str]:
         f"- Clean 10M bulk = `a4768ab` (`{bulk_sha}`)",
         "- Unfixed `d4a4a90` bulk is invalid at `27,089,625` live nodes.",
         "- `d4a4a90-dirty` is retained only in `results/phase3/` archives as corroborating.",
+        "- `0385fe9` is an archived corroborating Track 0 run.",
         "",
         "### Batched 10M ingest",
         "",

@@ -63,14 +63,34 @@ _ABSTENTION_PHRASES = (
     "not enough information",
     "insufficient information",
     "no mention",
+    "does not specify",
+    "doesn't specify",
+    "does not say",
+    "doesn't say",
+    "not specified",
+    "does not state",
+    "doesn't state",
+    "does not indicate",
+    "doesn't indicate",
 )
+_APOSTROPHE_FOLD = str.maketrans({
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201b": "'",
+    "\u2032": "'",
+    "`": "'",
+})
+
+
+def _abstention_text(pred: str) -> str:
+    return (pred or "").translate(_APOSTROPHE_FOLD).lower()
 
 
 def is_abstention(pred: str) -> bool:
     normalized = normalize(pred)
     if normalized in {"", "unknown", "unanswerable", "i dont know", "idk", "none"}:
         return True
-    lowered = (pred or "").lower()
+    lowered = _abstention_text(pred)
     return any(phrase in lowered for phrase in _ABSTENTION_PHRASES)
 
 

@@ -1,30 +1,32 @@
 # Phase 3 Benchmark Report
 
-Generated 2026-12-30T07:59:11+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/report_canary, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/stage_a_hybrid_patch, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/stage_b_mem0_t1`.
+Generated 2026-12-30T09:18:09+00:00 from `/Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/report_canary, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/track6_falkor_smoke, /Users/divyanshbarodiya/dev/temporal-hypergraph-engine/results/phase3/phase35_unified`.
 Every number below is read from measured result JSON. Missing backends are omitted or marked `not_run`.
 
 | Track | Backend | Status | Oracle | Storage-layer | known_at | subsecond known_at | Metric |
 |---|---|---|---|---|---|---|---|
-| 1 | thg_pyo3 | ok | False | False | True | False | F1 0.192 [0.075, 0.339] |
-| 1 | hybrid_rag | ok | False | False | False | False | F1 0.102 [0.014, 0.250] |
-| 1 | full_context | ok | False | False | False | False | F1 0.224 [0.116, 0.378] |
-| 1 | graphiti | ok | False | False | False | False | F1 0.110 [0.019, 0.278] |
-| 1 | cognee | ok | False | False | False | False | F1 0.211 [0.065, 0.378] |
-| 1 | mem0 | ok | False | False | False | False | F1 0.224 [0.116, 0.348] |
-| 2 | thg_pyo3 | ok | False | False | True | False | F1 0.723 [0.513, 0.902] |
-| 2 | hybrid_rag | ok | False | False | False | False | F1 0.072 [0.010, 0.151] |
-| 2 | full_context | ok | False | False | False | False | F1 0.578 [0.404, 0.768] |
-| 3 | thg_pyo3 | ok | False | False | True | False | F1 0.257 [0.189, 0.325] |
-| 3 | hybrid_rag | ok | False | False | False | False | F1 0.325 [0.235, 0.420] |
-| 3 | full_context | ok | False | False | False | False | F1 0.331 [0.248, 0.418] |
-| 4 | thg_pyo3 | ok | False | False | True | False | F1 0.054 [0.025, 0.086] |
-| 5 | thg_pyo3 | ok | False | False | True | False | F1 0.260 [0.134, 0.391] |
-| 5 | thg_grpc_tcp | ok | False | False | True | True | F1 0.346 [0.231, 0.464] |
-| 5 | hybrid_rag | ok | False | False | False | False | F1 0.328 [0.216, 0.445] |
-| 5 | full_context | ok | False | False | False | False | F1 0.568 [0.408, 0.713] |
-| 5 | graphiti | ok | False | False | False | False | F1 0.236 [0.156, 0.329] |
-| 5 | cognee | ok | False | False | False | False | F1 0.348 [0.232, 0.460] |
-| 5 | mem0 | ok | False | False | False | False | F1 0.367 [0.250, 0.484] |
+| 1 | thg_pyo3 | ok | False | False | True | False | F1 0.198 [0.079, 0.345] |
+| 1 | hybrid_rag | ok | False | False | False | False | F1 0.112 [0.022, 0.254] |
+| 1 | full_context | ok | False | False | False | False | F1 0.199 [0.088, 0.359] |
+| 1 | graphiti | ok | False | False | False | False | F1 0.109 [0.019, 0.276] |
+| 1 | cognee | ok | False | False | False | False | F1 0.194 [0.047, 0.344] |
+| 1 | mem0 | ok | False | False | False | False | F1 0.221 [0.114, 0.345] |
+| 2 | thg_pyo3 | ok | False | False | True | False | F1 0.506 [0.316, 0.718] |
+| 2 | hybrid_rag | ok | False | False | False | False | F1 0.052 [0.010, 0.107] |
+| 2 | full_context | ok | False | False | False | False | F1 0.554 [0.358, 0.765] |
+| 3 | thg_pyo3 | ok | False | False | True | False | F1 0.267 [0.201, 0.337] |
+| 3 | hybrid_rag | ok | False | False | False | False | F1 0.326 [0.239, 0.418] |
+| 3 | full_context | ok | False | False | False | False | F1 0.332 [0.255, 0.422] |
+| 4 | thg_pyo3 | ok | False | False | True | False | F1 0.079 [0.034, 0.128] |
+| 4 | hybrid_rag | ok | False | False | False | False | F1 0.217 [0.145, 0.293] |
+| 4 | full_context | ok | False | False | False | False | F1 0.244 [0.176, 0.318] |
+| 5 | thg_pyo3 | ok | False | False | True | False | F1 0.299 [0.148, 0.446] |
+| 5 | thg_grpc_tcp | ok | False | False | True | True | F1 0.375 [0.254, 0.494] |
+| 5 | hybrid_rag | ok | False | False | False | False | F1 0.378 [0.263, 0.488] |
+| 5 | full_context | ok | False | False | False | False | F1 0.524 [0.370, 0.671] |
+| 5 | graphiti | ok | False | False | False | False | F1 0.231 [0.155, 0.312] |
+| 5 | cognee | ok | False | False | False | False | F1 0.397 [0.281, 0.506] |
+| 5 | mem0 | ok | False | False | False | False | F1 0.383 [0.258, 0.520] |
 | 6 | thg_pyo3 | ok | True | True | True | False | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 0.992 [0.988, 0.995] |
 | 6 | thg_grpc_tcp | ok | True | True | True | True | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 0.992 [0.988, 0.995] |
 | 6 | thg_grpc_uds | ok | True | True | True | True | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 0.992 [0.988, 0.995] |
@@ -36,17 +38,37 @@ Every number below is read from measured result JSON. Missing backends are omitt
 | 6 | falkor | ok | True | True | False | False | F1 0.187 [0.172, 0.203]; Jaccard vs networkx_temporal 1.000 [1.000, 1.000] |
 | 6 | lancedb | not_run | True | True | False | False | not_run: storage-layer oracle-seed Track 6; not a Tracks 1-5 headline; LanceDB import fai |
 
+## Tracks 1–4 retrieval table
+
+| Track | Backend | F1 | Judge | Cat 5 | mean ctx | unit |
+|---|---|---|---|---|---|---|
+| 1 | thg_pyo3 | 0.198 [0.079, 0.345] | 0.400 | 1.000 | 904.0 | words |
+| 1 | hybrid_rag | 0.112 [0.022, 0.254] | 0.100 | 0.250 | 177.8 | words |
+| 1 | full_context | 0.199 [0.088, 0.359] | 0.400 | 0.250 | 12554.0 | o200k_base |
+| 1 | graphiti | 0.109 [0.019, 0.276] | 0.100 | 1.000 | 93.4 | words |
+| 1 | cognee | 0.194 [0.047, 0.344] | 0.250 | 0.750 | 19.5 | words |
+| 1 | mem0 | 0.221 [0.114, 0.345] | 0.400 | 1.000 | 257.1 | words |
+| 2 | thg_pyo3 | 0.506 [0.316, 0.718] | 0.917 | — | 846.8 | words |
+| 2 | hybrid_rag | 0.052 [0.010, 0.107] | 0.167 | — | 1271.0 | words |
+| 2 | full_context | 0.554 [0.358, 0.765] | 0.917 | — | 101139.7 | o200k_base |
+| 3 | thg_pyo3 | 0.267 [0.201, 0.337] | 0.500 | — | 832.9 | words |
+| 3 | hybrid_rag | 0.326 [0.239, 0.418] | 0.600 | — | 1914.9 | words |
+| 3 | full_context | 0.332 [0.255, 0.422] | 0.500 | — | 115264.5 | o200k_base |
+| 4 | thg_pyo3 | 0.079 [0.034, 0.128] | 0.050 | — | 793.1 | words |
+| 4 | hybrid_rag | 0.217 [0.145, 0.293] | 0.750 | — | 4599.0 | words |
+| 4 | full_context | 0.244 [0.176, 0.318] | 0.950 | — | 202010.0 | o200k_base |
+
 ## Track 5 bitemporal table
 
-| Backend | n scored | F1 full | F1 matched-15 | Judge | phantom_turn_leakage_rate | exact_prefix_leakage | paraphrase_correction_leakage_rate | stale_fact_rate | mean_context_tokens |
+| Backend | n scored | F1 full | F1 matched-15 | Judge | phantom_turn_leakage_rate | exact_prefix_leakage | paraphrase_correction_leakage_rate | stale_fact_rate | mean_context_tokens (o200k_base) |
 |---|---|---|---|---|---|---|---|---|---|
-| thg_pyo3 | 15 | 0.260 [0.134, 0.391] | 0.260 [0.134, 0.391] | 0.200 | — | — | — | 0.000 | 285.0 |
-| thg_grpc_tcp | 21 | 0.346 [0.231, 0.464] | 0.248 [0.130, 0.377] | 0.381 | 0.000 [0.000, 0.000] | 0.000 | 0.000 | 0.000 | 226.5 |
-| hybrid_rag | 21 | 0.328 [0.216, 0.445] | 0.314 [0.170, 0.472] | 0.143 | 1.000 [1.000, 1.000] | 0.000 | 0.000 | 0.762 | 45.0 |
-| full_context | 21 | 0.568 [0.408, 0.713] | — | 0.667 | 0.000 [0.000, 0.000] | 0.000 | 0.000 | 0.762 | 329.0 |
-| graphiti | 21 | 0.236 [0.156, 0.329] | — | 0.095 | 0.000 [0.000, 0.000] | 0.000 | 0.000 | 0.000 | 99.1 |
-| cognee | 21 | 0.348 [0.232, 0.460] | — | 0.190 | 0.000 [0.000, 0.000] | 0.000 | 1.000 | 0.000 | 30.7 |
-| mem0 | 21 | 0.367 [0.250, 0.484] | — | 0.333 | 0.000 [0.000, 0.000] | 0.000 | 0.800 | 0.000 | 75.2 |
+| thg_pyo3 | 15 | 0.299 [0.148, 0.446] | 0.299 [0.148, 0.446] | 0.333 | — | — | — | 0.000 | 285.0 |
+| thg_grpc_tcp | 21 | 0.375 [0.254, 0.494] | 0.284 [0.150, 0.421] | 0.381 | 0.000 [0.000, 0.000] | 0.000 | 0.000 | 0.000 | 226.5 |
+| hybrid_rag | 21 | 0.378 [0.263, 0.488] | 0.391 [0.234, 0.548] | 0.381 | 1.000 [1.000, 1.000] | 0.000 | 0.000 | 0.762 | 56.3 |
+| full_context | 21 | 0.524 [0.370, 0.671] | — | 0.524 | unscored | 0.000 | 0.000 | 0.762 | 329.0 |
+| graphiti | 21 | 0.231 [0.155, 0.312] | — | 0.095 | unscored | 0.000 | 0.000 | 0.238 | 99.1 |
+| cognee | 21 | 0.397 [0.281, 0.506] | — | 0.333 | unscored | 0.000 | 1.000 | 0.333 | 29.9 |
+| mem0 | 21 | 0.383 [0.258, 0.520] | — | 0.429 | unscored | 0.000 | 0.800 | 0.762 | 95.4 |
 
 ## Track 6 storage-layer table
 
@@ -85,13 +107,19 @@ Every number below is read from measured result JSON. Missing backends are omitt
 - Track 5 competitor hits often lack `source_ids` and `recorded_at_ns`. Paraphrased memories can bypass the 40-character matcher, so phantom/stale `0.000` is not evidence of no leakage. Those stores are `unscored` on timestamp leakage; overlap diagnostics are recorded separately.
 - Track 5 phantom probes ask what was recorded as of the original belief time, with the later correction already ingested.
 - Track 5 `full_context` and `hybrid_rag` can show `0.000` phantom correction leakage with a high `stale_fact_rate`. `full_context` phantom `as_of` excludes the later correction turn, so the retrieved context is only the original turn. `hybrid_rag` phantom `as_of` is the last turn, so the correction was eligible, but `top_k=3` returned the original turn plus two later “timeline still holds” turns and missed the `Correction:` / `retract` text. Those zeros are retrieval artifacts, not bitemporal isolation.
-- Track 5 `full_context` and `hybrid_rag` report `0.000` `paraphrase_correction_leakage_rate` alongside `0.762` / `0.619` `stale_fact_rate` because phantom `as_of` retrieval can miss the correction, while later as-of queries still retrieve the superseded original turn.
+- Track 5 `full_context` and `hybrid_rag` report `0.000` `paraphrase_correction_leakage_rate` alongside `0.762` `stale_fact_rate` because phantom `as_of` retrieval can miss the correction, while later as-of queries still retrieve the superseded original turn.
 - Track 5 `stale_fact_rate` is the fraction of scored queries returning a fact already superseded at the query as-of time. It is computed over all 21 queries, not phantom-only, which is why later as-of/nary/abs queries can keep stale high after the correction timestamp.
+- Track 5 published `stale_fact_rate` uses HEAD `_overlap_fact` matching on the live extract ledger. `d4a4a90` raw competitor tables previously reported `0.000` because prefix-only matching missed empty `source_ids`.
+- Re-scoring untouched `d4a4a90` canary competitor contexts with the HEAD overlap matcher yields `graphiti` 0.238, `cognee` 0.238, `mem0` 0.762.
 - Track 5 `phantom_correction_overlap_rate` is lexical/token overlap at the 0.5 token threshold, not timestamp leakage and not a `known_at` leak. Offline Track 5 TABLE `phantom=0.800` was that overlap rate: the original `APPROVED_TRANSFER` hit shares `Shah` / `APPROVED_TRANSFER` tokens with the correction.
 - Track 5 Mem0 retrieved `December 29, 2026` on at least one probe. That string is an observed hallucination, not a competitor prompt patch.
 - Track 5 `hybrid_rag` headline retrieval uses `top_k=3`; phantom correction leakage at `top_k=1` and `top_k=3` is recorded in the result JSON.
-- This smoke table keeps the `d4a4a90` answer prompt. A HEAD-prompt rerun waits until every Track 5 backend, including Stage B competitors, is re-answered together.
+- This smoke table is the unified `phase35_unified` rerun: HEAD `99de956` answer prompt and `hybrid_k24_b2000` retrieval (`seed_mode=hybrid`, `token_budget=2000`, `top_k=24`).
+- Track 5 `thg_grpc_tcp` scores `0.000` on `exact_prefix_leakage`, `paraphrase_correction_leakage_rate`, and `stale_fact_rate` with Judge `0.381`. `mem0` Judge `0.429` leaks `0.800` retractions and scores `0.762` stale. `cognee` leaks `1.000` paraphrase and `0.333` stale. `graphiti` scores Judge `0.095` and stale `0.238`.
 - Track 5 `mean_context_tokens` counts retrieved context with tiktoken `o200k_base`.
+- Tracks 1–4 `mean ctx words` are whitespace `SearchResult.tokens` (`len(text.split())`) for THG, `hybrid_rag`, and competitors. `full_context` and Track 5 use tiktoken `o200k_base`. Public-track `904` words is not comparable to offline TABLE `1,917` `o200k_base` tokens.
+- Track 2 `thg_pyo3` and `full_context` both hit `11/12` Judge (`0.917`). The `thg_pyo3` F1 drop (`0.723` → `0.506`) came from longer phrasing (`5.75` → `8.75` words) over wider `k=24` context.
+- Track 4 encyclopedic prose extraction remains a current limitation of graph extraction on dense documents. `stage_a_minilm_final` Judge was `9/20`; the unified `1,282`-edge extract scored `1/20` because retrieved context missed the specific answer facts despite loose `0.600` token-overlap coverage. Unified `hybrid_rag` Judge is `0.750` and `full_context` is `0.950`.
 - Competitor scores are omitted unless that backend actually ran.
 - Pricing tables must be re-verified before any paid run.
 
@@ -111,6 +139,7 @@ These numbers are from the Google Colab Track 0 runs. They are not the Nov 10 Ka
 - Clean 10M bulk = `a4768ab` (`a4768ab`)
 - Unfixed `d4a4a90` bulk is invalid at `27,089,625` live nodes.
 - `d4a4a90-dirty` is retained only in `results/phase3/` archives as corroborating.
+- `0385fe9` is an archived corroborating Track 0 run.
 
 ### Batched 10M ingest
 

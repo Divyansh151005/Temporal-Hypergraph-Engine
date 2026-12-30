@@ -129,7 +129,13 @@ def run_track5(
         try:
             if backend.startswith("thg_"):
                 transport = {"thg_pyo3": "pyo3", "thg_grpc_uds": "grpc_uds", "thg_grpc_tcp": "grpc_tcp"}.get(backend, "pyo3")
-                adapter = ThgAdapter(transport=transport, temporal="bitemporal", decay_lambda=decay_lambda)
+                adapter = ThgAdapter(
+                    transport=transport,
+                    temporal="bitemporal",
+                    decay_lambda=decay_lambda,
+                    seed_mode="hybrid",
+                    token_budget=2000,
+                )
             elif backend == "hybrid_rag":
                 adapter = HybridRagAdapter()
             elif backend == "full_context":
@@ -279,7 +285,7 @@ def run_track5(
                         if adapter.transport == "pyo3":
                             known_at = None if known_at_ns is None else int(known_at_ns) // 1_000_000_000
                             known_at_ns = None
-                    top_k = 3 if backend == "hybrid_rag" else 8
+                    top_k = 3 if backend == "hybrid_rag" else (24 if isinstance(adapter, ThgAdapter) else 8)
                     query_as_of = question["as_of"]
                     if question.get("phantom_probe") and backend == "hybrid_rag" and last_turn_ts is not None:
                         # Correction is already ingested; query-time as_of lets RAG retrieve it.
@@ -358,7 +364,10 @@ def run_track5(
             "decay_lambda": decay_lambda if backend.startswith("thg_") else None,
             "session_scoped": True,
             "linker": "surface-alias" if backend.startswith("thg_") else "hybrid_rag",
-            "top_k": 3 if backend == "hybrid_rag" else 8,
+            "top_k": 3 if backend == "hybrid_rag" else (24 if backend.startswith("thg_") else 8),
+            "thg_seed_mode": "hybrid" if backend.startswith("thg_") else None,
+            "thg_top_k": 24 if backend.startswith("thg_") else None,
+            "thg_token_budget": 2000 if backend.startswith("thg_") else None,
         }
         record = empty_result(
             run_id=run_id,

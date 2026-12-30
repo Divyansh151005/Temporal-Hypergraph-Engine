@@ -62,18 +62,26 @@ def test_track5_notes_explain_retrieval_zeros_and_overlap():
     assert "retrieval artifacts, not bitemporal isolation" in text
     assert "paraphrase_correction_leakage_rate" in text
     assert "0.762" in text
-    assert "0.619" in text
     assert "0.5 token threshold" in text
     assert "lexical/token overlap" in text
     assert "not timestamp leakage" in text
     assert "December 29, 2026" in text
     assert "phantom_correction_overlap_rate" in text
     assert "d4a4a90" in text
+    assert "prefix-only matching missed empty `source_ids`" in text
+    assert "o200k_base" in text
+    assert "mean ctx words" in text
+    assert "1,917" in text
     header = [line for line in text.splitlines() if line.startswith("| Backend | n scored |")][0]
     assert "paraphrase_correction_leakage_rate" in header
     assert "exact_prefix_leakage" in header
     assert "Judge" in header
+    assert "o200k_base" in header
     assert "phantom_correction_overlap_rate" not in header
+    tracks = [line for line in text.splitlines() if line.startswith("| Track | Backend | F1 |")]
+    assert tracks
+    assert "mean ctx" in tracks[0]
+    assert "unit" in tracks[0]
 
 
 def test_report_rows_sort_by_track_then_backend_order():
@@ -96,6 +104,6 @@ def test_report_rows_sort_by_track_then_backend_order():
         ("6", "falkor"),
     ]
     text = report.render(records, Path("results/phase3/smoke"))
-    headline = [line for line in text.splitlines() if line.startswith("| ") and not line.startswith("| Track |") and not line.startswith("|---")]
+    headline = [line for line in text.splitlines() if line.startswith("| ") and not line.startswith("| Track |") and not line.startswith("| Backend |") and not line.startswith("|---")]
     rows = [line.split("|")[1].strip() + ":" + line.split("|")[2].strip() for line in headline[:6]]
     assert rows == ["1:thg_pyo3", "1:cognee", "1:mem0", "5:thg_pyo3", "5:hybrid_rag", "6:falkor"]

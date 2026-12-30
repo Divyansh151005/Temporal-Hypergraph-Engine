@@ -36,6 +36,15 @@ def test_abstention_and_recall():
     assert abstention_correct("UNKNOWN", unanswerable=True) == 1.0
     assert abstention_correct("The context does not mention this.", unanswerable=True) == 1.0
     assert abstention_correct("Ada", unanswerable=True) == 0.0
+    assert abstention_correct("The context does not specify which agency.", unanswerable=True) == 1.0
+    assert abstention_correct("The context doesn't say why Melanie chose it.", unanswerable=True) == 1.0
+    assert abstention_correct("The context doesn\u2019t specify Melanie's plans.", unanswerable=True) == 1.0
+    assert abstention_correct("The original belief time is not specified.", unanswerable=True) == 1.0
+    assert abstention_correct("The context does not state the private key.", unanswerable=True) == 1.0
+    assert abstention_correct("The context doesn't indicate a date.", unanswerable=True) == 1.0
+    assert abstention_correct("Ada Lovelace", unanswerable=True) == 0.0
+    assert abstention_correct("The agency supports LGBTQ+ people with adoption.", unanswerable=True) == 0.0
+    assert abstention_correct("Denmark, Iceland, and Norway", unanswerable=True) == 0.0
     assert recall_at_k(["a", "b", "c"], ["b", "z"], 2) == 0.5
     scores = precision_recall_f1(["f1", "f2"], ["f2", "f3"])
     assert scores["precision"] == 0.5 and scores["recall"] == 0.5

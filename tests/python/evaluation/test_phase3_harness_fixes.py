@@ -121,7 +121,16 @@ def test_natural_abstention_phrases_score():
     assert abstention_correct("There is no information about that.", unanswerable=True) == 1.0
     assert abstention_correct("That fact is not mentioned.", unanswerable=True) == 1.0
     assert abstention_correct("This cannot be answered from the context.", unanswerable=True) == 1.0
+    assert abstention_correct("The context does not specify which agency.", unanswerable=True) == 1.0
+    assert abstention_correct("The context doesn't say why.", unanswerable=True) == 1.0
+    assert abstention_correct("The context doesn\u2019t specify the summer plans.", unanswerable=True) == 1.0
+    assert abstention_correct("The context doesn\u2019t say why Melanie chose it.", unanswerable=True) == 1.0
+    assert abstention_correct("The fact is not specified.", unanswerable=True) == 1.0
+    assert abstention_correct("The context does not state this.", unanswerable=True) == 1.0
+    assert abstention_correct("The context doesn't indicate this.", unanswerable=True) == 1.0
     assert abstention_correct("Ada Lovelace", unanswerable=True) == 0.0
+    assert abstention_correct("The agency supports LGBTQ+ people with adoption.", unanswerable=True) == 0.0
+    assert abstention_correct("Denmark, Iceland, and Norway", unanswerable=True) == 0.0
 
 
 def test_shared_answer_prompt_extracts_when_supported():
