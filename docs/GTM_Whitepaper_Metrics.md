@@ -1,6 +1,6 @@
 # Temporal Hypergraph Engine: Phase 7 Performance and Competitor Metrics
 
-_Generated 2026-10-30 15:03 UTC by `benchmarks/gtm_report.py` from `results/phase7/`. Do not edit by hand; re-run the benchmarks and regenerate._
+_Generated 2026-10-30 15:03 UTC by benchmarks/gtm_report.py from results/phase7/. Do not edit by hand; re-run the benchmarks and regenerate._
 
 ## Executive summary
 
@@ -14,22 +14,22 @@ Synthetic temporal hyperedges (arity 2..=4, 32 event types, 10.0% with a closed 
 
 | Durability mode | Edges ingested | Throughput while in RAM | Throughput, whole run | Peak (1 s window) | Batch latency p50 / p99 (65,536 edges) | Single-write p50 / p99 | Heap per 1M edges | Peak RSS | WAL on disk |
 |---|---|---|---|---|---|---|---|---|---|
-| `memory` | 3,014,656 of 10,000,000 (stopped early*) | 200.0 K/s (first 2,031,616) | 88.1 K/s | 313.6 K/s | 396.36 ms / 3332.37 ms | 26.0 µs / 2.21 ms | 322 MiB | 0.91 GiB | n/a |
-| `wal-buffered` | 3,538,944 of 10,000,000 (stopped early*) | 138.7 K/s (first 2,031,616) | 55.0 K/s | 306.6 K/s | 740.29 ms / 5507.12 ms | 28.8 µs / 2.30 ms | 310 MiB | 0.92 GiB | 487 MiB |
-| `wal-fsync` | 1,000,000 | 230.1 K/s (first 1,000,000) | 230.1 K/s | 246.9 K/s | 271.84 ms / 347.08 ms | 5.68 ms / 46.86 ms | 472 MiB | 0.81 GiB | 185 MiB |
+| memory | 3,014,656 of 10,000,000 (stopped early*) | 200.0 K/s (first 2,031,616) | 88.1 K/s | 313.6 K/s | 396.36 ms / 3332.37 ms | 26.0 µs / 2.21 ms | 322 MiB | 0.91 GiB | n/a |
+| wal-buffered | 3,538,944 of 10,000,000 (stopped early*) | 138.7 K/s (first 2,031,616) | 55.0 K/s | 306.6 K/s | 740.29 ms / 5507.12 ms | 28.8 µs / 2.30 ms | 310 MiB | 0.92 GiB | 487 MiB |
+| wal-fsync | 1,000,000 | 230.1 K/s (first 1,000,000) | 230.1 K/s | 246.9 K/s | 271.84 ms / 347.08 ms | 5.68 ms / 46.86 ms | 472 MiB | 0.81 GiB | 185 MiB |
 
-- `memory`: in-memory engine, no WAL. `wal-buffered`: WAL with OS-buffered writes (survives a process crash). `wal-fsync`: `fdatasync` on every committed batch (survives power loss).
-- Single-write latency: 4 client threads each issue one `insert` at a time through the group-commit queue against a preloaded graph.
+- memory: in-memory engine, no WAL. wal-buffered: WAL with OS-buffered writes (survives a process crash). wal-fsync: fdatasync on every committed batch (survives power loss).
+- Single-write latency: 4 client threads each issue one insert at a time through the group-commit queue against a preloaded graph.
 - Throughput while in RAM is the cumulative rate up to the last memory sample at which the live heap still fit in resident memory. The whole-run figure includes any time spent paging.
 - Heap per 1M edges is the least-squares slope of live heap bytes (counting allocator) against edges ingested, so it excludes fixed start-up cost.
 
-\* `memory` stopped at 3,014,656 edges: memory pressure: live heap 1072 MiB exceeds RSS 744 MiB, so the OS is paging the graph out. The harness stops rather than report throughput that is bound by swap.
+\* memory stopped at 3,014,656 edges: memory pressure: live heap 1072 MiB exceeds RSS 744 MiB, so the OS is paging the graph out. The harness stops rather than report throughput that is bound by swap.
 
-\* `wal-buffered` stopped at 3,538,944 edges: memory pressure: live heap 1213 MiB exceeds RSS 823 MiB, so the OS is paging the graph out. The harness stops rather than report throughput that is bound by swap.
+\* wal-buffered stopped at 3,538,944 edges: memory pressure: live heap 1213 MiB exceeds RSS 823 MiB, so the OS is paging the graph out. The harness stops rather than report throughput that is bound by swap.
 
 **Engineering note: bulk-load batch size.** Each committed batch publishes a new copy-on-write snapshot. The first write to a 64-node page after a publish copies that page, so a batch of random edges copies close to the whole node table once the graph has a few hundred thousand entities. Publish cost therefore grows with graph size, and bulk loads should use large batches to amortise it. Fewer, larger publishes per batch, or a publish-on-demand bulk-load mode, would flatten the curve below.
 
-Memory samples, `memory` mode:
+Memory samples, memory mode:
 
 | Edges | Live heap | RSS |
 |---|---|---|
@@ -45,7 +45,7 @@ Memory samples, `memory` mode:
 
 ## 2. Lock-free read concurrency
 
-N reader threads run 3-hop traversals (capped at 1,024 hyperedges each) over a 1,000,000-hyperedge graph. In the writer scenarios one thread inserts 1,024-edge batches back to back, unthrottled. The control repeats the same workload over a conventional `RwLock`-protected graph, where the writer holds the write lock while it applies a batch. Hardware: Apple M3, 8 cores, 8 GiB RAM, macos aarch64, rustc 1.91.1 (ed61e7d7e 2025-11-07) (Homebrew), git efd737f-dirty.
+N reader threads run 3-hop traversals (capped at 1,024 hyperedges each) over a 1,000,000-hyperedge graph. In the writer scenarios one thread inserts 1,024-edge batches back to back, unthrottled. The control repeats the same workload over a conventional RwLock-protected graph, where the writer holds the write lock while it applies a batch. Hardware: Apple M3, 8 cores, 8 GiB RAM, macos aarch64, rustc 1.91.1 (ed61e7d7e 2025-11-07) (Homebrew), git efd737f-dirty.
 
 | Readers | ArcSwap reads/s (no writer) | ArcSwap reads/s (+writer) | RwLock reads/s (+writer) | ArcSwap read p99 (no writer) | ArcSwap read p99 (+writer) | RwLock read p99 (+writer) | ArcSwap snapshot-acquire p99 (+writer) | RwLock lock-acquire p99 (+writer) |
 |---|---|---|---|---|---|---|---|---|
@@ -83,7 +83,7 @@ Steady-state writer (throttled to 10,000 edges/s):
 
 ## 3. Retrieval against Graph RAG and Vector RAG
 
-Offline, purely algorithmic retrieval (no LLM calls) over a dense synthetic temporal world: 12,000 entities, 60,000 facts (28,103 N-ary, 25,572 superseded or closed), mean entity degree 12.4 (max 2,876). The facts are written up as 10,538 articles, chunked into 17,278 chunks of about 85 tokens for the vector baseline. 1,000 multi-hop questions (mean 2.3 gold facts per question) each ask about a past date where an outdated fact is usually a live distractor. Embedder: `sentence-transformers/all-MiniLM-L6-v2` (384 dims), shared by every contender. Hardware: Apple M3, Darwin arm64, Python 3.10.13, git efd737f-dirty.
+Offline, purely algorithmic retrieval (no LLM calls) over a dense synthetic temporal world: 12,000 entities, 60,000 facts (28,103 N-ary, 25,572 superseded or closed), mean entity degree 12.4 (max 2,876). The facts are written up as 10,538 articles, chunked into 17,278 chunks of about 85 tokens for the vector baseline. 1,000 multi-hop questions (mean 2.3 gold facts per question) each ask about a past date where an outdated fact is usually a live distractor. Embedder: sentence-transformers/all-MiniLM-L6-v2 (384 dims), shared by every contender. Hardware: Apple M3, Darwin arm64, Python 3.10.13, git efd737f-dirty.
 
 | Contender | Latency p50 | Latency p99 | Context tokens (mean) | Fact precision | Fact recall | F1 | Full-chain recall | Stale-fact rate |
 |---|---|---|---|---|---|---|---|---|
@@ -117,16 +117,16 @@ Temporal Hypergraph compared with each baseline:
 | 50,000 | 250,000 | 1.938 ms | 15.0 ms | 13.6 ms | 2.364 ms | 2.678 ms |
 | 100,000 | 500,000 | 8.670 ms | 76.7 ms | 52.1 ms | 6.155 ms | 5.207 ms |
 
-Sweep embedder: `hashing-384`. NetworkX contenders run the first 100 queries at each size.
+Sweep embedder: hashing-384. NetworkX contenders run the first 100 queries at each size.
 
 ![Retrieval latency against dataset size](img/phase7/competitor_sweep.png)
 
 ## Methodology and fairness
 
 - **Offline and deterministic.** Every workload is seeded. No LLM or network calls happen during measurement.
-- **Same inputs for every contender.** All contenders share one embedder, one tokenizer (tiktoken `o200k_base`) and one rendering of facts into context text. The graph contenders get the same seed entities (oracle entity linking) and the same query plan.
+- **Same inputs for every contender.** All contenders share one embedder, one tokenizer (tiktoken o200k_base) and one rendering of facts into context text. The graph contenders get the same seed entities (oracle entity linking) and the same query plan.
 - **Strong baselines.**
-  - The property-graph baseline reifies N-ary facts as event nodes with `valid_from`/`valid_to` properties, the standard Neo4j modelling.
+  - The property-graph baseline reifies N-ary facts as event nodes with valid_from/valid_to properties, the standard Neo4j modelling.
   - Its temporal variant applies the same validity filter as the engine.
   - The vector baseline uses exact (brute-force) cosine search, so approximate-index recall loss does not penalise it.
 - **What the engine adds.** Temporal validity is enforced during traversal, so superseded facts are neither returned nor expanded. N-ary facts stay intact as single hyperedges. Traversal runs over immutable lock-free snapshots in native code.

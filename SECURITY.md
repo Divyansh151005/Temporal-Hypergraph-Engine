@@ -1,6 +1,6 @@
 # Security Policy
 
-I take security seriously. The engine uses `unsafe` Rust and crosses FFI boundaries: the KV-cache block store copies directly between raw tensor pointers and memory-mapped segments, and the PyO3 bindings accept raw pointers from Python. A bug in these paths can cause memory corruption, not just a wrong answer, so I treat reports about them as the highest priority.
+I take security seriously. The engine uses unsafe Rust and crosses FFI boundaries: the KV-cache block store copies directly between raw tensor pointers and memory-mapped segments, and the PyO3 bindings accept raw pointers from Python. A bug in these paths can cause memory corruption, not just a wrong answer, so I treat reports about them as the highest priority.
 
 ## Reporting a vulnerability
 
@@ -27,7 +27,7 @@ I will acknowledge your report, keep you updated while I investigate, and credit
 
 In scope:
 
-- Memory-safety bugs in `unsafe` code, mainly `crates/vllm-kv-store/src/raw.rs`, `crates/pyo3-bindings` and WAL recovery in `crates/engine-core`.
+- Memory-safety bugs in unsafe code, mainly crates/vllm-kv-store/src/raw.rs, crates/pyo3-bindings and WAL recovery in crates/engine-core.
 - WAL or checkpoint bugs that lose or corrupt committed data.
 - Bypassing API-key authentication on the gRPC server.
 - Inputs that crash the server or exhaust its memory remotely.

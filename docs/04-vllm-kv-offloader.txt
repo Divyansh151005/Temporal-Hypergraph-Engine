@@ -84,7 +84,7 @@ pub struct OffloadedKvBlock {
 
 ---
 
-The Python module integrates directly into vLLM's `BlockSpaceManager` and `KVCacheAllocator`.
+The Python module integrates directly into vLLM's BlockSpaceManager and KVCacheAllocator.
 
 3.1 Python Abstract Storage Extension Interface
 
@@ -154,22 +154,22 @@ class HypergraphKVOffloader:
 
 4.1 Temporal Eviction Protocol
 
-1. Every N execution ticks, the Rust engine queries all active hyperedges in `BipartiteArena`.
+1. Every N execution ticks, the Rust engine queries all active hyperedges in BipartiteArena.
 2. Computes SIMD time decay w(t) for each edge.
 3. If w(t) < tau_offload and edge KV status is IN_GPU_VRAM:
-* Send signal to vLLM `BlockSpaceManager.evict_to_secondary(block_id)`.
+* Send signal to vLLM BlockSpaceManager.evict_to_secondary(block_id).
 * Transfer block bytes to engine storage and free vLLM GPU physical block index.
 
 
-4. Update `TemporalHyperedge` metadata: `kv_offloaded = true`, `block_hash = BLAKE3_HASH`.
+4. Update TemporalHyperedge metadata: kv_offloaded = true, block_hash = BLAKE3_HASH.
 
 4.2 Prefetching Graph Traversal Integration
 When user prompt triggers a k-hop temporal search:
 
-1. Engine identifies top-K relevant `TemporalHyperedge` instances based on score S = similarity * w(t).
-2. For identified hyperedges, check `block_hash`.
-3. If `kv_offloaded == true`, trigger `tokio::spawn` background task to stream KV blocks from engine memory into CUDA host pinned staging buffers.
-4. Notify vLLM scheduler that blocks are ready in Tier 1 RAM for instant HBM page swapping (`cudaMemcpyAsync`).
+1. Engine identifies top-K relevant TemporalHyperedge instances based on score S = similarity * w(t).
+2. For identified hyperedges, check block_hash.
+3. If kv_offloaded == true, trigger tokio::spawn background task to stream KV blocks from engine memory into CUDA host pinned staging buffers.
+4. Notify vLLM scheduler that blocks are ready in Tier 1 RAM for instant HBM page swapping (cudaMemcpyAsync).
 
 ---
 
@@ -222,7 +222,7 @@ impl ConcurrentHypergraphEngine {
 6.2 Validation & Quality Assurance Test Suite
 
 1. CUDA Pinned Memory Safety:
-* Use `cudaMemcheck` and PyTorch CUDA stream synchronization tests to verify zero race conditions during async host-to-device `cudaMemcpyAsync` operations.
+* Use cudaMemcheck and PyTorch CUDA stream synchronization tests to verify zero race conditions during async host-to-device cudaMemcpyAsync operations.
 
 
 2. KV Bit-Exactness Test:
@@ -230,7 +230,7 @@ impl ConcurrentHypergraphEngine {
 * Offload tensor to Rust secondary storage engine.
 * Evict GPU memory completely and zero out allocation.
 * Prefetch KV tensor back into GPU memory.
-* Compute `torch.allclose(original_kv, prefetched_kv, atol=1e-5)` and assert equality.
+* Compute torch.allclose(original_kv, prefetched_kv, atol=1e-5) and assert equality.
 
 
 3. End-to-End LLM Generation Accuracy:
@@ -247,7 +247,7 @@ impl ConcurrentHypergraphEngine {
 ---
 
 [ ] KV block header framing protocol guarantees 64-byte alignment for fast SIMD / DMA operations.
-[ ] Python `HypergraphKVOffloader` bindings execute non-blocking zero-copy pointer transfers.
+[ ] Python HypergraphKVOffloader bindings execute non-blocking zero-copy pointer transfers.
 [ ] Temporal eviction planner successfully frees Tier 0 HBM memory based on mathematical score w(t).
 [ ] Prefetch pipeline streams KV blocks back to GPU VRAM before attention execution begins.
 [ ] Bit-exactness validation succeeds with zero loss in floating-point precision across offload cycles.

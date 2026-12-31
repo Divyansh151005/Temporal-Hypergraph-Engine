@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="archTitle archDesc">
+  <title id="archTitle">Temporal Hypergraph Engine architecture data flow</title>
+  <desc id="archDesc">Rust core crates feed PyO3 and gRPC access layers, then Python, TypeScript, and experimental KV offloader consumers. Reads are lock-free.</desc>
+  <defs>
+    <linearGradient id="archCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="arrowWrite" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#22d3ee"/>
+    </marker>
+  </defs>
+  <style>
+    .sans { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .dash { stroke-dasharray: 7 7; animation: dashMove 1.4s linear infinite; }
+    .pkt-write { animation: writePulse 2.4s linear infinite; }
+    .pkt-read { animation: readPulse 2.4s linear infinite; }
+    @keyframes dashMove {
+      to { stroke-dashoffset: -28; }
+    }
+    @keyframes writePulse {
+      0% { opacity: 0.2; }
+      40% { opacity: 1; }
+      100% { opacity: 0.2; }
+    }
+    @keyframes readPulse {
+      0% { opacity: 1; }
+      50% { opacity: 0.25; }
+      100% { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .dash, .pkt-write, .pkt-read { animation: none !important; }
+      .pkt-write, .pkt-read { opacity: 1; }
+    }
+  </style>
+
+  <rect x="8" y="8" width="1184" height="304" rx="18" fill="url(#archCard)" stroke="#30363d" stroke-width="1.5"/>
+  <text class="sans" x="28" y="36" fill="#8b949e" font-size="12" letter-spacing="1.8">ARCHITECTURE · WRITE PATH AND LOCK-FREE READ PATH</text>
+
+  <!-- Core -->
+  <rect x="24" y="50" width="430" height="246" rx="14" fill="#0d1117" stroke="#30363d"/>
+  <text class="sans" x="40" y="72" fill="#c9d1d9" font-size="12" font-weight="700">CORE · Rust · BUSL-1.1</text>
+
+  <rect x="40" y="86" width="398" height="52" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text class="mono" x="54" y="108" fill="#f0f6fc" font-size="13">temporal-math</text>
+  <text class="sans" x="54" y="126" fill="#8b949e" font-size="11">Time-decay ranking · conflict resolve</text>
+
+  <rect x="40" y="148" width="398" height="64" rx="10" fill="#161b22" stroke="#22d3ee"/>
+  <text class="mono" x="54" y="170" fill="#f0f6fc" font-size="13">engine-core</text>
+  <text class="sans" x="54" y="188" fill="#8b949e" font-size="11">Graph storage · crash log · lock-free snapshots</text>
+  <text class="sans" x="54" y="202" fill="#8b949e" font-size="11">bulk load</text>
+
+  <rect x="40" y="222" width="398" height="58" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text class="mono" x="54" y="244" fill="#f0f6fc" font-size="13">vllm-kv-store</text>
+  <text class="sans" x="54" y="262" fill="#8b949e" font-size="11">Fingerprinted cache blocks · disk segments · cleanup</text>
+
+  <!-- Access -->
+  <rect x="500" y="50" width="268" height="246" rx="14" fill="#0d1117" stroke="#30363d"/>
+  <text class="sans" x="516" y="72" fill="#c9d1d9" font-size="12" font-weight="700">ACCESS LAYER</text>
+
+  <rect x="516" y="92" width="236" height="84" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text class="mono" x="530" y="116" fill="#f0f6fc" font-size="13">pyo3-bindings</text>
+  <text class="sans" x="530" y="136" fill="#8b949e" font-size="11">hypergraph_engine_native</text>
+  <text class="sans" x="530" y="154" fill="#8b949e" font-size="11">in-process</text>
+
+  <rect x="516" y="190" width="236" height="84" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text class="mono" x="530" y="214" fill="#f0f6fc" font-size="13">grpc-server</text>
+  <text class="sans" x="530" y="234" fill="#8b949e" font-size="11">Tonic TCP :50051 / UDS</text>
+  <text class="sans" x="530" y="252" fill="#8b949e" font-size="11">API-key auth</text>
+
+  <!-- Consumers -->
+  <rect x="814" y="50" width="362" height="246" rx="14" fill="#0d1117" stroke="#30363d"/>
+  <text class="sans" x="830" y="72" fill="#c9d1d9" font-size="12" font-weight="700">CONSUMERS · Apache-2.0 SDKs + Offloader</text>
+
+  <rect x="830" y="86" width="330" height="28" rx="8" fill="#161b22" stroke="#30363d"/>
+  <text class="mono" x="842" y="105" fill="#e6edf3" font-size="12">hypergraph-client</text>
+  <rect x="830" y="120" width="330" height="28" rx="8" fill="#161b22" stroke="#30363d"/>
+  <text class="mono" x="842" y="139" fill="#e6edf3" font-size="12">langchain-hypergraph</text>
+  <rect x="830" y="154" width="330" height="28" rx="8" fill="#161b22" stroke="#30363d"/>
+  <text class="mono" x="842" y="173" fill="#e6edf3" font-size="12">llama-index-hypergraph</text>
+  <rect x="830" y="188" width="330" height="28" rx="8" fill="#161b22" stroke="#30363d"/>
+  <text class="mono" x="842" y="207" fill="#e6edf3" font-size="12">@temporal-hypergraph/sdk · Vercel AI SDK</text>
+  <rect x="830" y="222" width="330" height="52" rx="8" fill="#161b22" stroke="#475569"/>
+  <text class="mono" x="842" y="242" fill="#e6edf3" font-size="12">hypergraph-offloader</text>
+  <text class="sans" x="842" y="260" fill="#8b949e" font-size="11">experimental CUDA/vLLM KV blocks</text>
+
+  <!-- Write connectors -->
+  <path class="dash" d="M454 180 L500 134" fill="none" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowWrite)"/>
+  <path class="dash" d="M454 196 L500 232" fill="none" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowWrite)"/>
+  <path class="dash" d="M768 134 L814 150" fill="none" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowWrite)"/>
+  <path class="dash" d="M768 232 L814 210" fill="none" stroke="#22d3ee" stroke-width="1.8" marker-end="url(#arrowWrite)"/>
+
+  <!-- Read connectors, labeled lock-free -->
+  <path class="dash" d="M814 168 L768 150" fill="none" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arrowCyan)"/>
+  <path class="dash" d="M500 150 L454 188" fill="none" stroke="#22d3ee" stroke-width="1.6" marker-end="url(#arrowCyan)"/>
+  <text class="sans" x="456" y="128" fill="#c9d1d9" font-size="10" font-weight="700">lock-free</text>
+  <text class="sans" x="772" y="128" fill="#c9d1d9" font-size="10" font-weight="700">lock-free</text>
+
+  <!-- Packet dots -->
+  <circle class="pkt-write" r="3.6" fill="#22d3ee">
+    <animateMotion dur="2.2s" repeatCount="indefinite" path="M454 180 L500 134 L768 134 L814 150"/>
+  </circle>
+  <circle class="pkt-read" r="3.6" fill="#22d3ee">
+    <animateMotion dur="2.2s" repeatCount="indefinite" path="M814 168 L768 150 L500 150 L454 188"/>
+  </circle>
+
+  <text class="sans" x="28" y="308" fill="#64748b" font-size="11">Writes go to the crash log, then a new snapshot. Reads load that snapshot with no lock.</text>
+</svg>

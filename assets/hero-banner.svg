@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-labelledby="heroTitle heroDesc">
+  <title id="heroTitle">Temporal Hypergraph Engine</title>
+  <desc id="heroDesc">Time-aware Microsoft CEO traversal: Ballmer is valid in 2010; Nadella is valid in 2024.</desc>
+  <defs>
+    <linearGradient id="cardFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <linearGradient id="accentLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3.2" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <style>
+    .sans { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .pulse-dot { animation: statusPulse 2.4s ease-in-out infinite; }
+    .query-ring { animation: ringPulse 2.2s ease-in-out infinite; transform-origin: 900px 168px; }
+    .ballmer-edge { animation: ballmerEdge 8s ease-in-out infinite; }
+    .nadella-edge { stroke: #64748b; stroke-opacity: 0.55; stroke-dasharray: 6 6; animation: nadellaEdge 8s ease-in-out infinite; }
+    .ballmer-node { animation: ballmerNode 8s ease-in-out infinite; }
+    .nadella-node { opacity: 0.42; animation: nadellaNode 8s ease-in-out infinite; }
+    .asof-2010 { animation: show2010 8s ease-in-out infinite; }
+    .asof-2024 { opacity: 0; animation: show2024 8s ease-in-out infinite; }
+    .scrubber { animation: scrub 8s ease-in-out infinite; }
+    .travel-2010 { animation: travelOn2010 8s linear infinite; }
+    .travel-2024 { opacity: 0; animation: travelOn2024 8s linear infinite; }
+    @keyframes statusPulse {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 1; }
+    }
+    @keyframes ringPulse {
+      0%, 100% { opacity: 0.25; }
+      50% { opacity: 0.9; }
+    }
+    @keyframes ballmerEdge {
+      0%, 38% { stroke: #22d3ee; stroke-opacity: 1; stroke-dasharray: none; }
+      48%, 88% { stroke: #64748b; stroke-opacity: 0.55; stroke-dasharray: 6 6; }
+      100% { stroke: #22d3ee; stroke-opacity: 1; stroke-dasharray: none; }
+    }
+    @keyframes nadellaEdge {
+      0%, 38% { stroke: #64748b; stroke-opacity: 0.55; stroke-dasharray: 6 6; }
+      48%, 88% { stroke: #22d3ee; stroke-opacity: 1; stroke-dasharray: none; }
+      100% { stroke: #64748b; stroke-opacity: 0.55; stroke-dasharray: 6 6; }
+    }
+    @keyframes ballmerNode {
+      0%, 38% { opacity: 1; }
+      48%, 88% { opacity: 0.42; }
+      100% { opacity: 1; }
+    }
+    @keyframes nadellaNode {
+      0%, 38% { opacity: 0.42; }
+      48%, 88% { opacity: 1; }
+      100% { opacity: 0.42; }
+    }
+    @keyframes show2010 {
+      0%, 40% { opacity: 1; }
+      48%, 90% { opacity: 0; }
+      100% { opacity: 1; }
+    }
+    @keyframes show2024 {
+      0%, 40% { opacity: 0; }
+      48%, 90% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    @keyframes scrub {
+      0%, 38% { transform: translateX(0); }
+      50%, 88% { transform: translateX(380px); }
+      100% { transform: translateX(0); }
+    }
+    @keyframes travelOn2010 {
+      0%, 40% { opacity: 1; }
+      48%, 100% { opacity: 0; }
+    }
+    @keyframes travelOn2024 {
+      0%, 40% { opacity: 0; }
+      50%, 90% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pulse-dot, .query-ring, .ballmer-edge, .nadella-edge, .ballmer-node, .nadella-node,
+      .asof-2010, .asof-2024, .scrubber, .travel-2010, .travel-2024 {
+        animation: none !important;
+      }
+      .asof-2024, .travel-2024 { opacity: 0; }
+      .asof-2010, .travel-2010 { opacity: 1; }
+      .nadella-edge { stroke: #64748b; stroke-opacity: 0.55; stroke-dasharray: 6 6; }
+      .ballmer-edge { stroke: #22d3ee; stroke-opacity: 1; stroke-dasharray: none; }
+      .nadella-node { opacity: 0.42; }
+      .ballmer-node { opacity: 1; }
+      .scrubber { transform: translateX(0); }
+    }
+  </style>
+
+  <rect x="8" y="8" width="1184" height="344" rx="18" fill="url(#cardFill)" stroke="#30363d" stroke-width="1.5"/>
+  <rect x="8" y="8" width="1184" height="4" rx="2" fill="url(#accentLine)"/>
+
+  <text class="sans" x="48" y="78" fill="#8b949e" font-size="13" letter-spacing="2.4">LOCK-FREE TEMPORAL MEMORY</text>
+  <text class="sans" x="48" y="128" fill="#f0f6fc" font-size="36" font-weight="700">Temporal Hypergraph Engine</text>
+  <text class="sans" x="48" y="164" fill="#c9d1d9" font-size="16">Time-aware memory for LLMs that never serves a stale fact.</text>
+
+  <g class="sans" font-size="12" font-weight="600">
+    <rect x="48" y="188" width="72" height="26" rx="13" fill="#161b22" stroke="#30363d"/>
+    <text x="84" y="205" text-anchor="middle" fill="#c9d1d9">v2.1.0</text>
+    <rect x="128" y="188" width="58" height="26" rx="13" fill="#161b22" stroke="#30363d"/>
+    <text x="157" y="205" text-anchor="middle" fill="#c9d1d9">Rust</text>
+    <rect x="194" y="188" width="108" height="26" rx="13" fill="#161b22" stroke="#30363d"/>
+    <text x="248" y="205" text-anchor="middle" fill="#c9d1d9">PyO3 + gRPC</text>
+    <rect x="310" y="188" width="168" height="26" rx="13" fill="#161b22" stroke="#30363d"/>
+    <text x="394" y="205" text-anchor="middle" fill="#c9d1d9">BUSL-1.1 / Apache-2.0</text>
+  </g>
+
+  <circle class="pulse-dot" cx="58" cy="248" r="5.5" fill="#22d3ee" filter="url(#softGlow)"/>
+  <text class="mono" x="72" y="253" fill="#c9d1d9" font-size="13">0 outdated facts · 22.7× faster typical query</text>
+  <text class="sans" x="48" y="292" fill="#8b949e" font-size="13">Every hop is filtered by valid_at and known_at. Superseded facts are neither returned nor expanded.</text>
+  <text class="sans" x="48" y="316" fill="#64748b" font-size="12">Live demo · temporal-hypergraph-web.onrender.com</text>
+
+  <line x1="628" y1="36" x2="628" y2="324" stroke="#30363d" stroke-width="1"/>
+
+  <text class="sans" x="656" y="48" fill="#8b949e" font-size="12" letter-spacing="1.6">TIME-AWARE TRAVERSAL</text>
+
+  <g class="asof-2010">
+    <rect x="980" y="32" width="188" height="24" rx="12" fill="#0d1117" stroke="#22d3ee"/>
+    <text class="mono" x="1074" y="48" text-anchor="middle" fill="#e6edf3" font-size="11">as of 2010-07-01</text>
+  </g>
+  <g class="asof-2024" opacity="0">
+    <rect x="980" y="32" width="188" height="24" rx="12" fill="#0d1117" stroke="#22d3ee"/>
+    <text class="mono" x="1074" y="48" text-anchor="middle" fill="#e6edf3" font-size="11">as of 2024-07-01</text>
+  </g>
+
+  <g class="ballmer-node">
+    <rect x="818" y="68" width="164" height="36" rx="10" fill="#161b22" stroke="#22d3ee" stroke-width="1.4"/>
+    <text class="mono" x="900" y="91" text-anchor="middle" fill="#e6edf3" font-size="12">person:ballmer</text>
+  </g>
+  <path class="ballmer-edge" d="M900 104 L900 140" fill="none" stroke="#22d3ee" stroke-width="2.4" filter="url(#softGlow)"/>
+  <text class="mono ballmer-node" x="1000" y="124" fill="#8b949e" font-size="11">CEO_OF {ballmer, microsoft}</text>
+  <text class="mono ballmer-node" x="1000" y="140" fill="#64748b" font-size="11">2000 → 2014</text>
+
+  <circle class="query-ring" cx="900" cy="168" r="34" fill="none" stroke="#22d3ee" stroke-width="1.6"/>
+  <rect x="818" y="150" width="164" height="36" rx="10" fill="#161b22" stroke="#22d3ee" stroke-width="1.6"/>
+  <text class="mono" x="900" y="173" text-anchor="middle" fill="#f0f6fc" font-size="12">org:microsoft</text>
+
+  <path class="nadella-edge" d="M900 186 L900 222" fill="none" stroke="#64748b" stroke-width="2.4" stroke-dasharray="6 6" stroke-opacity="0.55"/>
+  <text class="mono nadella-node" x="1000" y="204" fill="#8b949e" font-size="11">CEO_OF {nadella, microsoft}</text>
+  <text class="mono nadella-node" x="1000" y="220" fill="#64748b" font-size="11">2014 → ∞</text>
+  <g class="nadella-node" opacity="0.42">
+    <rect x="818" y="222" width="164" height="36" rx="10" fill="#161b22" stroke="#64748b" stroke-width="1.4"/>
+    <text class="mono" x="900" y="245" text-anchor="middle" fill="#e6edf3" font-size="12">person:nadella</text>
+  </g>
+
+  <circle class="travel-2010" r="4.5" fill="#22d3ee" filter="url(#softGlow)">
+    <animateMotion dur="1.6s" repeatCount="indefinite" path="M900 104 L900 140"/>
+  </circle>
+  <circle class="travel-2024" r="4.5" fill="#22d3ee" filter="url(#softGlow)" opacity="0">
+    <animateMotion dur="1.6s" repeatCount="indefinite" path="M900 222 L900 186"/>
+  </circle>
+
+  <text class="mono" x="700" y="292" fill="#8b949e" font-size="11">2010</text>
+  <text class="mono" x="1128" y="292" fill="#8b949e" font-size="11">2024</text>
+  <line x1="736" y1="308" x2="1116" y2="308" stroke="#30363d" stroke-width="3" stroke-linecap="round"/>
+  <line x1="736" y1="308" x2="820" y2="308" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/>
+  <g class="scrubber">
+    <circle cx="736" cy="308" r="8" fill="#0d1117" stroke="#22d3ee" stroke-width="2"/>
+    <circle cx="736" cy="308" r="3.2" fill="#22d3ee"/>
+  </g>
+  <text class="sans" x="656" y="336" fill="#64748b" font-size="11">date scrubber · 2010 to 2024 · facts outside the window stay dimmed</text>
+</svg>

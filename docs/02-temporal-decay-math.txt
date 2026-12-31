@@ -31,7 +31,7 @@ Where:
 
 1.2 Fourier Time Encoding (Periodic Context)
 To allow the LLM to understand cyclical events (e.g., "Q3 Earnings" or "Every Monday"), the engine must generate a time embedding vector added to the semantic embedding.
-Formula for time vector component `i`:
+Formula for time vector component i:
 
 * TE(t, 2i) = sin( t / (10000^(2i/d)) )
 * TE(t, 2i+1) = cos( t / (10000^(2i/d)) )
@@ -43,18 +43,18 @@ Formula for time vector component `i`:
 
 ---
 
-Calculating `exp()` for 1,000,000 hyperedges sequentially will cause unacceptable latency. The agent MUST implement vectorized calculations using `std::arch::x86_64` (AVX2/FMA) or `std::simd` (portable SIMD).
+Calculating exp() for 1,000,000 hyperedges sequentially will cause unacceptable latency. The agent MUST implement vectorized calculations using std::arch::x86_64 (AVX2/FMA) or std::simd (portable SIMD).
 
 2.1 Data Packing Strategy
-To use SIMD, timestamp deltas must be packed into contiguous arrays of `f32`.
+To use SIMD, timestamp deltas must be packed into contiguous arrays of f32.
 
-1. Convert `i64` epoch timestamps to `f32` (representing "days ago").
-2. Load 8 `f32` values at a time into a 256-bit AVX register (`__m256`).
+1. Convert i64 epoch timestamps to f32 (representing "days ago").
+2. Load 8 f32 values at a time into a 256-bit AVX register (__m256).
 
 2.2 Vectorized Decay Implementation
-Standard Rust `f32::exp()` does not auto-vectorize well. Implement a fast-math polynomial approximation of `exp(x)` for AVX2, or use the `sleef-sys` crate / `wide` crate for vectorized transcendentals.
+Standard Rust f32::exp() does not auto-vectorize well. Implement a fast-math polynomial approximation of exp(x) for AVX2, or use the sleef-sys crate / wide crate for vectorized transcendentals.
 
-Code Pattern Blueprint (using `wide` crate for cross-platform SIMD):
+Code Pattern Blueprint (using wide crate for cross-platform SIMD):
 
 ```rust
 use wide::f32x8;
@@ -99,19 +99,19 @@ Edge 1 (Old): "Sam is CEO of OpenAI" (valid_from: 2023, valid_to: None)
 Edge 2 (New): "Mira is CEO of OpenAI" (valid_from: 2025, valid_to: None)
 
 3.1 The Conflict Resolution Tree
-When a new hyperedge `H_new` is inserted:
+When a new hyperedge H_new is inserted:
 
 1. Lookup all existing hyperedges connected to the EXACT same participant nodes with the EXACT same semantic event_type.
-2. If an existing `H_old` has `valid_to == None` AND `H_new.valid_from > H_old.valid_from`:
+2. If an existing H_old has valid_to == None AND H_new.valid_from > H_old.valid_from:
 -> Action: Trigger "Temporal Truncation".
--> Execute WAL Update: Set `H_old.valid_to = H_new.valid_from`. Set `H_old.is_ongoing = false`.
-3. If `H_new.valid_from < H_old.valid_from` (Backfilling historical data):
+-> Execute WAL Update: Set H_old.valid_to = H_new.valid_from. Set H_old.is_ongoing = false.
+3. If H_new.valid_from < H_old.valid_from (Backfilling historical data):
 -> Action: "Historical Insert".
--> Execute WAL Update: Set `H_new.valid_to = H_old.valid_from`.
+-> Execute WAL Update: Set H_new.valid_to = H_old.valid_from.
 4. If identical timestamps:
 -> Action: Merge aliases / Drop as duplicate if embeddings match > 0.98 cosine similarity.
 
-*Crucial Architecture Note:* NEVER delete `H_old`. LLMs need historical state to answer questions like "Who was CEO *before* Mira?". We only truncate the `valid_to` boundary.
+*Crucial Architecture Note:* NEVER delete H_old. LLMs need historical state to answer questions like "Who was CEO *before* Mira?". We only truncate the valid_to boundary.
 
 ---
 
@@ -163,14 +163,14 @@ pub mod temporal {
 
 1. SIMD Math Accuracy:
 * Generate an array of 10,000 random timestamp deltas.
-* Compute `std::f32::exp()` sequentially.
-* Compute using the SIMD `batch_compute_decay()`.
-* Assert `(simd_val - std_val).abs() < 1e-5` for all elements.
+* Compute std::f32::exp() sequentially.
+* Compute using the SIMD batch_compute_decay().
+* Assert (simd_val - std_val).abs() < 1e-5 for all elements.
 
 
 2. Truncation Boundary Tests:
 * Insert chronologically out-of-order events (e.g., Year 2025, then Year 2023, then Year 2024).
-* Assert that the final state forms a perfectly contiguous, non-overlapping timeline sequence where `edge[n].valid_to == edge[n+1].valid_from`.
+* Assert that the final state forms a perfectly contiguous, non-overlapping timeline sequence where edge[n].valid_to == edge[n+1].valid_from.
 
 
 
@@ -180,8 +180,8 @@ pub mod temporal {
 
 ---
 
-[ ] Fast-math `exp()` approximation is successfully vectorized using `f32x8` (AVX2).
+[ ] Fast-math exp() approximation is successfully vectorized using f32x8 (AVX2).
 [ ] Fallback sequential code is provided for non-x86/ARM architectures.
-[ ] Conflict resolution correctly mutates historical `valid_to` bounds without deleting nodes.
+[ ] Conflict resolution correctly mutates historical valid_to bounds without deleting nodes.
 [ ] Time embedding generator correctly outputs Fourier embeddings matching positional encoding math.
 [ ] SIMD benchmarks show a minimum of 4x speedup over standard sequential iterators.

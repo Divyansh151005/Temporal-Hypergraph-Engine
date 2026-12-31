@@ -15,25 +15,25 @@ You are an expert Systems QA Architect and Chaos Engineering Specialist. Impleme
 The Temporal Hypergraph Engine operates in safety-critical, high-concurrency environments (e.g., real-time LLM memory retrieval and secondary KV-cache offloading). Standard unit tests are insufficient to guarantee industrial-grade reliability.
 
 This module defines a 4-Layer Validation Pyramid:
-1. Layer 1: Undefined Behavior & Memory Alignment Verification (`cargo miri`).
-2. Layer 2: Lock-Free Concurrency & Model-Checking Fuzzing (`cargo loom`).
-3. Layer 3: Property-Based Data Invariant Testing (`proptest` / `cargo-fuzz`).
-4. Layer 4: Fault Injection & Chaos Crash Recovery (`SIGKILL`, corrupted WAL frames).
+1. Layer 1: Undefined Behavior & Memory Alignment Verification (cargo miri).
+2. Layer 2: Lock-Free Concurrency & Model-Checking Fuzzing (cargo loom).
+3. Layer 3: Property-Based Data Invariant Testing (proptest / cargo-fuzz).
+4. Layer 4: Fault Injection & Chaos Crash Recovery (SIGKILL, corrupted WAL frames).
 
 --------------------------------------------------------------------------------
 2. MEMORY SAFETY & CONCURRENCY FUZZING
 --------------------------------------------------------------------------------
 
 2.1 Miri Memory Safety Auditing
-- Run `cargo miri test` across all internal unsafe code blocks (`bytemuck` casts, raw pointer dereferences in zero-copy KV offloader).
+- Run cargo miri test across all internal unsafe code blocks (bytemuck casts, raw pointer dereferences in zero-copy KV offloader).
 - Miri flags any pointer aliasing violations, out-of-bounds pointer arithmetic, or unaligned memory accesses.
 - Target: Zero Strict Provenance violations or UB warnings under Miri execution.
 
 2.2 Loom Concurrency Model Checking
-- Loom replaces Rust standard library primitives (`AtomicU32`, `Arc`, `Mutex`) with instrumented versions to exhaustively explore all possible thread interleavings.
-- Test Scope: Lock-free read snapshot atomic swaps (`ArcSwap`) during concurrent non-blocking writes.
+- Loom replaces Rust standard library primitives (AtomicU32, Arc, Mutex) with instrumented versions to exhaustively explore all possible thread interleavings.
+- Test Scope: Lock-free read snapshot atomic swaps (ArcSwap) during concurrent non-blocking writes.
 
-Code Pattern Blueprint for Loom Test (`tests/loom_suite.rs`):
+Code Pattern Blueprint for Loom Test (tests/loom_suite.rs):
 
 ```rust
 #[cfg(loom)]
@@ -85,9 +85,9 @@ To guarantee durability, the engine must survive random power loss, process term
 
 3.1 WAL Frame Corruption Injections
 
-* Test Harness: `tests/chaos_wal_corruptor.rs`
-* Injects byte-level corruptions at random offsets in active `.wal` files prior to engine boot:
-1. Magic Header Mutation: Modify `b"THG1"` -> `b"THG9"`.
+* Test Harness: tests/chaos_wal_corruptor.rs
+* Injects byte-level corruptions at random offsets in active .wal files prior to engine boot:
+1. Magic Header Mutation: Modify b"THG1" -> b"THG9".
 2. Payload Corruption: Mutilate binary payload bytes while leaving header valid (triggering CRC32 mismatch).
 3. Truncated Writes: Truncate file mid-frame to simulate power failure during write.
 
@@ -98,14 +98,14 @@ The engine recovery parser MUST detect CRC32 mismatches, halt WAL replay cleanly
 
 3.2 SIGKILL Mid-Flush Stress Test
 
-* Test Harness: `tests/chaos_sigkill_harness.py`
+* Test Harness: tests/chaos_sigkill_harness.py
 * Protocol:
 1. Spawn engine process inserting 1,000,000 hyperedges at 50,000 ops/sec.
-2. At random intervals (between 100ms and 5000ms), issue a `SIGKILL` (`kill -9`) to the running process.
+2. At random intervals (between 100ms and 5000ms), issue a SIGKILL (kill -9) to the running process.
 3. Re-open storage directory with engine restart routines.
 4. Verify:
 * All sequence IDs in index match monotonic contiguous sequence up to last committed CRC32 frame.
-* Zero orphan nodes or unlinked hyperedge references in `BipartiteArena`.
+* Zero orphan nodes or unlinked hyperedge references in BipartiteArena.
 
 
 
@@ -119,7 +119,7 @@ The engine recovery parser MUST detect CRC32 mismatches, halt WAL replay cleanly
 
 4.1 Memory Leak & Heap Fragmentation Test
 
-* Run 100,000,000 insert and soft-delete cycles using Valgrind / `heaptrack`.
+* Run 100,000,000 insert and soft-delete cycles using Valgrind / heaptrack.
 * Resident Set Size (RSS) memory ceiling must flatten after arena allocations reach steady state.
 * Target: RSS memory drift over 24-hour continuous write execution < 0.01%.
 
@@ -172,8 +172,8 @@ jobs:
 
 ---
 
-[ ] `cargo miri test` runs with zero undefined behavior or pointer alignment warnings.
-[ ] `cargo loom` verifies all thread interleavings without deadlock or race condition reports.
+[ ] cargo miri test runs with zero undefined behavior or pointer alignment warnings.
+[ ] cargo loom verifies all thread interleavings without deadlock or race condition reports.
 [ ] WAL crash recovery successfully handles corrupted frames, bit flips, and truncated headers.
 [ ] SIGKILL harness proves zero data loss for committed sequence frames across 100 test runs.
 [ ] 24-hour endurance test proves steady RSS memory usage with zero heap leaks.

@@ -30,26 +30,26 @@ const result = streamText({
 });
 ```
 
-- `hypergraphMemoryMiddleware` injects facts reachable from the session (and
-  optional `seeds`) within `kHops`, valid now, as a system message. Pass
-  `embed` to rank them by similarity to the latest user message.
-- `hypergraphContextTool` lets the model run multi-hop, point-in-time lookups
-  (`entities`, `question`, `asOf` as ISO-8601, `hops`).
-- `saveMessages` / `loadMessages` persist and restore a session's text
+- hypergraphMemoryMiddleware injects facts reachable from the session (and
+  optional seeds) within kHops, valid now, as a system message. Pass
+  embed to rank them by similarity to the latest user message.
+- hypergraphContextTool lets the model run multi-hop, point-in-time lookups
+  (entities, question, asOf as the query date in ISO-8601, hops).
+- saveMessages / loadMessages persist and restore a session's text
   messages. Sessions use the same storage scheme as the Python
-  `langchain-hypergraph` and `llama-index-hypergraph` packages.
+  langchain-hypergraph and llama-index-hypergraph packages.
 
 ## Client
 
-`HypergraphClient({ endpoint, apiKey, timeoutMs, tls })`: `insert`,
-`insertBatch`, `query`, `streamContext` (an `AsyncIterable`), `traverse`,
-`delete`, `health`. `endpoint` defaults to `$HYPERGRAPH_ENDPOINT` or
-`localhost:50051` and accepts `host:port`, `tcp://host:port` and
-`unix:///path`; `apiKey` defaults to `$HYPERGRAPH_API_KEY`.
+HypergraphClient({ endpoint, apiKey, timeoutMs, tls }): insert,
+insertBatch, query, streamContext (an AsyncIterable), traverse,
+delete, health. endpoint defaults to $HYPERGRAPH_ENDPOINT or
+localhost:50051 and accepts host:port, tcp://host:port and
+unix:///path; apiKey defaults to $HYPERGRAPH_API_KEY.
 
-The client speaks gRPC through `@grpc/grpc-js`, so it runs on Node.js (18+).
+The client speaks gRPC through @grpc/grpc-js, so it runs on Node.js (18+).
 The Edge runtime is not supported: it has no HTTP/2 client and the server has
-no REST gateway. The `ai` subpath requires `ai` 7, which needs Node.js 22+.
+no REST gateway. The ai subpath requires ai 7, which needs Node.js 22+.
 
 ## Development
 
@@ -63,7 +63,7 @@ npm test            # live tests run when target/{release,debug}/hypergraph-serv
 
 ## License Scope
 
-This package (`@temporal-hypergraph/sdk`) is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+This package (@temporal-hypergraph/sdk) is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
-The Temporal Hypergraph Engine server (`grpc-server` / Docker image) and the native engine binary (`hypergraph-engine-native`) remain under the repository root license, [BUSL-1.1](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/LICENSE).
+The Temporal Hypergraph Engine server (grpc-server / Docker image) and the native engine binary (hypergraph-engine-native) remain under the repository root license, [BUSL-1.1](https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/blob/main/LICENSE).
 

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-labelledby="scTitle scDesc">
+  <title id="scTitle">Lock-free snapshot cycle</title>
+  <desc id="scDesc">Writer saves the crash log, applies storage, and publishes a new snapshot. In-flight readers stay on the old snapshot; new readers jump to the new one with no lock.</desc>
+  <defs>
+    <linearGradient id="scCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <linearGradient id="scAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <marker id="scArrowW" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="scArrowC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#22d3ee"/>
+    </marker>
+  </defs>
+  <style>
+    .sans { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .dash-w { stroke-dasharray: 7 7; animation: dashMove 1.4s linear infinite; }
+    .dash-r { stroke-dasharray: 7 7; animation: dashMove 1.4s linear infinite; }
+    .badge { animation: badgePulse 2.4s ease-in-out infinite; }
+    @keyframes dashMove { to { stroke-dashoffset: -28; } }
+    @keyframes badgePulse { 0%, 100% { opacity: 0.85; } 50% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      .dash-w, .dash-r, .badge { animation: none !important; }
+      .badge { opacity: 1; }
+    }
+  </style>
+
+  <rect x="8" y="8" width="1184" height="224" rx="18" fill="url(#scCard)" stroke="#30363d" stroke-width="1.5"/>
+  <rect x="8" y="8" width="1184" height="4" rx="2" fill="url(#scAccent)"/>
+  <text class="sans" x="28" y="38" fill="#c9d1d9" font-size="22" font-weight="700">Lock-free snapshot cycle</text>
+  <g class="badge">
+    <rect x="860" y="18" width="308" height="28" rx="14" fill="#0d1117" stroke="#22d3ee"/>
+    <text class="sans" x="1014" y="37" text-anchor="middle" fill="#e6edf3" font-size="16" font-weight="700">readers never wait on a lock</text>
+  </g>
+
+  <text class="sans" x="28" y="78" fill="#c9d1d9" font-size="16" font-weight="700">WRITER</text>
+  <rect x="120" y="56" width="230" height="44" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text class="sans" x="235" y="84" text-anchor="middle" fill="#e6edf3" font-size="16">Save to crash log</text>
+  <path class="dash-w" d="M350 78 L400 78" fill="none" stroke="#22d3ee" stroke-width="2" marker-end="url(#scArrowW)"/>
+  <rect x="408" y="56" width="200" height="44" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text class="sans" x="508" y="84" text-anchor="middle" fill="#e6edf3" font-size="16">apply to storage</text>
+  <path class="dash-w" d="M608 78 L658 78" fill="none" stroke="#22d3ee" stroke-width="2" marker-end="url(#scArrowW)"/>
+  <rect x="666" y="56" width="300" height="44" rx="10" fill="#161b22" stroke="#22d3ee"/>
+  <text class="sans" x="816" y="84" text-anchor="middle" fill="#e6edf3" font-size="16">Publish new snapshot</text>
+  <circle r="5" fill="#22d3ee">
+    <animateMotion dur="2.4s" repeatCount="indefinite" path="M120 78 L966 78"/>
+  </circle>
+
+  <text class="sans" x="28" y="168" fill="#c9d1d9" font-size="16" font-weight="700">READERS</text>
+  <rect x="120" y="146" width="280" height="52" rx="10" fill="#161b22" stroke="#64748b"/>
+  <text class="sans" x="260" y="168" text-anchor="middle" fill="#e6edf3" font-size="16">in-flight reader</text>
+  <text class="mono" x="260" y="188" text-anchor="middle" fill="#64748b" font-size="15">keeps the old snapshot</text>
+  <path class="dash-r" d="M400 172 L470 172" fill="none" stroke="#22d3ee" stroke-width="2" marker-end="url(#scArrowC)"/>
+  <rect x="478" y="146" width="280" height="52" rx="10" fill="#161b22" stroke="#22d3ee"/>
+  <text class="sans" x="618" y="168" text-anchor="middle" fill="#e6edf3" font-size="16">new readers</text>
+  <text class="mono" x="618" y="188" text-anchor="middle" fill="#c9d1d9" font-size="15">jump to the new snapshot</text>
+  <circle r="5" fill="#22d3ee">
+    <animateMotion dur="2.4s" repeatCount="indefinite" path="M120 172 L758 172"/>
+  </circle>
+
+  <text class="sans" x="790" y="168" fill="#8b949e" font-size="16">Readers load the current</text>
+  <text class="sans" x="790" y="190" fill="#8b949e" font-size="16">immutable snapshot. No lock.</text>
+</svg>

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 220" width="1200" height="220" role="img" aria-labelledby="cmpTitle cmpDesc">
+  <title id="cmpTitle">Who ran Microsoft in 2010? Vector RAG versus Temporal Hypergraph</title>
+  <desc id="cmpDesc">Naive retrieval lights both Ballmer and Nadella. Temporal Hypergraph filters the 2010 query date at every hop and returns Ballmer only.</desc>
+  <defs>
+    <linearGradient id="cmpCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .sans { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .leak { animation: leakPulse 1.8s ease-in-out infinite; }
+    .ok { animation: okPulse 2.2s ease-in-out infinite; }
+    .stale-node { animation: staleGlow 1.8s ease-in-out infinite; }
+    @keyframes leakPulse {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 1; }
+    }
+    @keyframes okPulse {
+      0%, 100% { opacity: 0.7; }
+      50% { opacity: 1; }
+    }
+    @keyframes staleGlow {
+      0%, 100% { stroke: #7f1d1d; }
+      50% { stroke: #f87171; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .leak, .ok, .stale-node { animation: none !important; }
+      .leak, .ok { opacity: 1; }
+    }
+  </style>
+
+  <rect x="8" y="8" width="1184" height="204" rx="18" fill="url(#cmpCard)" stroke="#30363d" stroke-width="1.5"/>
+  <text class="sans" x="600" y="32" text-anchor="middle" fill="#c9d1d9" font-size="14" font-weight="600">Who ran Microsoft in 2010?</text>
+
+  <!-- Left: naive -->
+  <rect x="28" y="46" width="556" height="148" rx="12" fill="#0d1117" stroke="#30363d"/>
+  <text class="sans" x="48" y="70" fill="#8b949e" font-size="12" font-weight="700">VECTOR RAG / NAIVE GRAPH</text>
+  <g class="leak">
+    <rect x="430" y="54" width="132" height="22" rx="11" fill="#3f1d1d" stroke="#f87171"/>
+    <text class="sans" x="496" y="69" text-anchor="middle" fill="#fca5a5" font-size="11" font-weight="700">outdated leak</text>
+  </g>
+
+  <rect x="56" y="92" width="150" height="34" rx="8" fill="#161b22" stroke="#22d3ee"/>
+  <text class="mono" x="131" y="114" text-anchor="middle" fill="#e6edf3" font-size="12">ballmer · 2010</text>
+  <rect x="230" y="92" width="168" height="34" rx="8" class="stale-node" fill="#161b22" stroke="#f87171"/>
+  <text class="mono" x="314" y="114" text-anchor="middle" fill="#fecaca" font-size="12">nadella · 2014+</text>
+  <text class="sans" x="48" y="154" fill="#8b949e" font-size="12">Both CEOs light up. The superseded 2014 edge is retrieved or expanded.</text>
+  <text class="sans" x="48" y="176" fill="#64748b" font-size="12">No validity window is enforced during traversal.</text>
+
+  <!-- Right: THG -->
+  <rect x="616" y="46" width="556" height="148" rx="12" fill="#0d1117" stroke="#30363d"/>
+  <text class="sans" x="636" y="70" fill="#8b949e" font-size="12" font-weight="700">TEMPORAL HYPERGRAPH</text>
+  <g class="ok">
+    <rect x="1024" y="54" width="126" height="22" rx="11" fill="#0d1117" stroke="#22d3ee"/>
+    <text class="sans" x="1087" y="69" text-anchor="middle" fill="#e6edf3" font-size="11" font-weight="700">0 outdated</text>
+  </g>
+
+  <rect x="644" y="92" width="150" height="34" rx="8" fill="#161b22" stroke="#22d3ee"/>
+  <text class="mono" x="719" y="114" text-anchor="middle" fill="#e6edf3" font-size="12">ballmer · 2010</text>
+  <rect x="818" y="92" width="168" height="34" rx="8" fill="#161b22" stroke="#475569" stroke-dasharray="5 4"/>
+  <text class="mono" x="902" y="114" text-anchor="middle" fill="#64748b" font-size="12">nadella · dimmed</text>
+  <text class="sans" x="636" y="154" fill="#8b949e" font-size="12">The 2010 query date is applied at every hop. Nadella is never touched.</text>
+  <text class="sans" x="636" y="176" fill="#64748b" font-size="12">Returns Ballmer only.</text>
+</svg>

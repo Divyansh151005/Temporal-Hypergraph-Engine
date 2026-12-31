@@ -29,7 +29,7 @@ To avoid human annotation bottlenecks, we generate multi-hop temporal logic puzz
 Instead of asking an LLM to extract a graph from text, we:
 1. Programmatically generate a strictly valid JSON Ground Truth Hypergraph (nodes, temporal edges).
 2. Prompt the LLM to write a complex, unstructured news article, transcript, or narrative that perfectly describes the generated JSON graph.
-3. Save the pair (`article.txt`, `ground_truth.json`).
+3. Save the pair (article.txt, ground_truth.json).
 
 2.2 Synthetic Data Schema
 
@@ -74,14 +74,14 @@ Evaluating graph extraction requires partial matching. A predicted edge might ha
 Before scoring edges, we must align predicted nodes with ground-truth nodes.
 
 * Use Cosine Similarity on Node Labels.
-* Threshold: If `cosine(predicted_label, truth_label) > 0.90`, treat as a match.
+* Threshold: If cosine(predicted_label, truth_label) > 0.90, treat as a match.
 
 3.2 Edge Scoring Logic
 For each predicted hyperedge matched to a ground-truth hyperedge:
 
-1. Semantic Match (0.0 to 1.0): Matches `event_type`.
-2. Participant Jaccard Index (0.0 to 1.0): `Intersection(Pred_Nodes, Truth_Nodes) / Union(Pred_Nodes, Truth_Nodes)`.
-3. Temporal Boundary IoU (0.0 to 1.0): Intersection over Union of the time spans `[valid_from, valid_to]`.
+1. Semantic Match (0.0 to 1.0): Matches event_type.
+2. Participant Jaccard Index (0.0 to 1.0): Intersection(Pred_Nodes, Truth_Nodes) / Union(Pred_Nodes, Truth_Nodes).
+3. Temporal Boundary IoU (0.0 to 1.0): Intersection over Union of the time spans [valid_from, valid_to].
 
 Overall Edge Score = (Semantic * 0.3) + (Participant * 0.5) + (Temporal * 0.2).
 Threshold for True Positive (TP): Edge Score > 0.80.
@@ -98,7 +98,7 @@ Threshold for True Positive (TP): Edge Score > 0.80.
 
 ---
 
-4.1 `evaluate_f1.py` Core Implementation
+4.1 evaluate_f1.py Core Implementation
 
 ```python
 import json
@@ -152,7 +152,7 @@ def compute_dataset_f1(predictions_path: str, truth_path: str) -> dict:
 5.2 Continuous Integration (CI) Validation
 
 1. Regression Testing pipeline:
-* On every pull request touching the extraction prompt or LLM parsing logic, GitHub Actions must run the `evaluate_f1.py` script against the `core_100_golden_dataset.json`.
+* On every pull request touching the extraction prompt or LLM parsing logic, GitHub Actions must run the evaluate_f1.py script against the core_100_golden_dataset.json.
 * PR fails automatically if the aggregate F1 score drops by more than 0.02.
 
 
@@ -170,5 +170,5 @@ def compute_dataset_f1(predictions_path: str, truth_path: str) -> dict:
 
 [ ] Synthetic data generator reliably outputs 1,000+ text-graph pairs without human intervention.
 [ ] Bipartite node alignment accurately resolves entity aliases using embeddings/cosine similarity.
-[ ] Evaluation harness successfully applies the Hungarian algorithm (`linear_sum_assignment`) to find the optimal mapping between predicted and truth edges.
-[ ] F1, Precision, and Recall metrics correctly output to a `.csv` or CI/CD logging pipeline.
+[ ] Evaluation harness successfully applies the Hungarian algorithm (linear_sum_assignment) to find the optimal mapping between predicted and truth edges.
+[ ] F1, Precision, and Recall metrics correctly output to a .csv or CI/CD logging pipeline.

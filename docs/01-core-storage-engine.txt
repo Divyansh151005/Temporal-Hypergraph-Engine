@@ -19,14 +19,14 @@ You are an expert Rust Systems Architect. Implement the low-level in-memory stor
 
 The Temporal Hypergraph Storage Engine is a high-throughput, low-latency, in-memory graph engine designed for real-time LLM memory retrieval and KV-cache offloading.
 
-Traditional graph structures rely on pointer-heavy node objects (e.g., `Arc<RwLock<Node>>`), which cause extreme CPU cache missing, pointer chasing, and heap fragmentation. Instead, this engine represents hypergraphs mathematically as a Bipartite Graph stored in dense, contiguous memory arenas:
+Traditional graph structures rely on pointer-heavy node objects (e.g., Arc<RwLock<Node>>), which cause extreme CPU cache missing, pointer chasing, and heap fragmentation. Instead, this engine represents hypergraphs mathematically as a Bipartite Graph stored in dense, contiguous memory arenas:
 
 Set A: Atomic Nodes (Entities/Tokens)
 Set B: Hyperedges (N-ary Relationship Contexts)
 
 Key Architectural Pillars:
 
-1. Zero Pointer-Chasing: Relationships are stored as compact 32-bit/64-bit integer index arrays (`NodeId` <-> `HyperedgeId`), optimizing L1/L2/L3 cache utilization.
+1. Zero Pointer-Chasing: Relationships are stored as compact 32-bit/64-bit integer index arrays (NodeId <-> HyperedgeId), optimizing L1/L2/L3 cache utilization.
 2. High Concurrency: Read-heavy multi-threaded graph traversals operate lock-free concurrently alongside non-blocking streaming writes.
 3. Durable Persistence: State mutations write to a sequential Write-Ahead Log (WAL) using memory-mapped files before updating the in-memory graph index.
 
@@ -36,7 +36,7 @@ Key Architectural Pillars:
 
 ---
 
-To eliminate heap fragmentation, nodes and hyperedges are stored in generational index arenas (`generational-arena` design pattern).
+To eliminate heap fragmentation, nodes and hyperedges are stored in generational index arenas (generational-arena design pattern).
 
 2.1 Compact Identifiers
 
@@ -59,7 +59,7 @@ pub struct HyperedgeId {
 
 2.2 Core Node & Hyperedge Structs
 
-Memory structures must be cache-aligned (`#[repr(C)]`) to prevent false sharing across threads.
+Memory structures must be cache-aligned (#[repr(C)]) to prevent false sharing across threads.
 
 ```rust
 use chrono::{DateTime, Utc};
@@ -111,9 +111,9 @@ The engine must support multi-threaded concurrent graph traversals (read path) w
 
 3.1 Lock-Free Read Indexes
 
-* Use `dashmap::DashMap` for external ID lookup (e.g., String Label -> `NodeId`).
-* Use `crossbeam_skiplist::SkipMap` for temporal index range queries (`valid_from` -> `HyperedgeId`).
-* Core graph traversals read directly from atomic vector slots or Atomic pointers using Read-Copy-Update (RCU) paradigms via `arc-swap`.
+* Use dashmap::DashMap for external ID lookup (e.g., String Label -> NodeId).
+* Use crossbeam_skiplist::SkipMap for temporal index range queries (valid_from -> HyperedgeId).
+* Core graph traversals read directly from atomic vector slots or Atomic pointers using Read-Copy-Update (RCU) paradigms via arc-swap.
 
 3.2 Concurrency Architecture Code Pattern
 
@@ -144,8 +144,8 @@ pub struct ConcurrentHypergraphEngine {
 3.3 Non-Blocking Write Batching
 
 * Writes must NOT lock the reading threads.
-* Ingestion worker threads queue incoming hyperedges into a lock-free ring buffer (`crossbeam_channel::bounded`).
-* A background flush worker batches updates, appends to the WAL, builds a new immutable epoch slice, and atomically swaps `graph_snapshot` using `ArcSwap::store()`.
+* Ingestion worker threads queue incoming hyperedges into a lock-free ring buffer (crossbeam_channel::bounded).
+* A background flush worker batches updates, appends to the WAL, builds a new immutable epoch slice, and atomically swaps graph_snapshot using ArcSwap::store().
 
 ---
 
@@ -153,7 +153,7 @@ pub struct ConcurrentHypergraphEngine {
 
 ---
 
-To guarantee durability without slowing down memory execution, all state operations pass through a binary Write-Ahead Log backed by memory-mapped files (`memmap2`).
+To guarantee durability without slowing down memory execution, all state operations pass through a binary Write-Ahead Log backed by memory-mapped files (memmap2).
 
 4.1 Binary Frame Header Specification
 
@@ -185,11 +185,11 @@ pub struct WalFrameHeader {
 Upon startup:
 
 1. Open the latest checkpoint snapshot from disk.
-2. Locate the active `.wal` file.
-3. Memory-map the `.wal` file into memory via `memmap2::MmapOptions`.
+2. Locate the active .wal file.
+3. Memory-map the .wal file into memory via memmap2::MmapOptions.
 4. Sequentially scan WAL frames from sequence ID > checkpoint sequence ID.
 5. Verify CRC32 checksums for each frame.
-6. Replay mutations in-memory to reconstruct `BipartiteArena` and index state.
+6. Replay mutations in-memory to reconstruct BipartiteArena and index state.
 7. Truncate corrupted trailing frames if an ungraceful shutdown occurred mid-write.
 
 ---
@@ -246,17 +246,17 @@ impl ConcurrentHypergraphEngine {
 6.2 Validation & Quality Assurance Test Suite
 
 1. Memory Safety Validation:
-* Run `cargo miri test` to verify zero Undefined Behavior (UB), correct pointer aliasing, and valid byte alignments.
+* Run cargo miri test to verify zero Undefined Behavior (UB), correct pointer aliasing, and valid byte alignments.
 * Run Valgrind/Memcheck on full execution binaries to guarantee zero memory leaks over 10,000,000 insert/delete iterations.
 
 
 2. Concurrency Fuzzing:
-* Run `cargo loom` on core lock-free traversal pipelines to test all possible thread interleavings and memory ordering fences (`Acquire`/`Release`).
+* Run cargo loom on core lock-free traversal pipelines to test all possible thread interleavings and memory ordering fences (Acquire/Release).
 
 
 3. Crash Recovery Integration Test:
 * Spawn a producer process inserting 500,000 hyperedges.
-* Send `SIGKILL` mid-write at iteration 250,000.
+* Send SIGKILL mid-write at iteration 250,000.
 * Re-open the engine state and verify that zero non-corrupted committed frames were lost, and uncommitted trailing frames were safely discarded.
 
 
@@ -267,9 +267,9 @@ impl ConcurrentHypergraphEngine {
 
 ---
 
-[ ] `TemporalNode` and `TemporalHyperedge` structs are cache-aligned (`repr(C)`).
+[ ] TemporalNode and TemporalHyperedge structs are cache-aligned (repr(C)).
 [ ] Arena indexing eliminates all raw pointer references between nodes and edges.
-[ ] `ArcSwap` and `DashMap` enable 64+ concurrent reader threads without blocking.
+[ ] ArcSwap and DashMap enable 64+ concurrent reader threads without blocking.
 [ ] WAL binary protocol guarantees zero payload corruption via CRC32 verification.
-[ ] All unit tests pass under `cargo miri test`.
+[ ] All unit tests pass under cargo miri test.
 [ ] Benchmark suite proves 3-hop traversal latency across 1,000,000 hyperedges is under 2.0 milliseconds.
