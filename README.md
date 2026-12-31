@@ -680,7 +680,6 @@ External contributions require a Contributor License Agreement; see [CONTRIBUTIN
   <a href="LICENSE">License</a>
 </p>
 
-<div align="center">
-<br/>
-<sub>Built in Rust 🦀 · If this saves your RAG pipeline from a stale fact, consider leaving a ⭐</sub>
-</div>
+<p align="center"><img src="assets/footer-banner.svg" alt="Built in Rust — zero stale facts left behind" width="100%" /></p>
+
+<p align="center"><sub><a href="https://github.com/Divyansh151005/Temporal-Hypergraph-Engine">Star on GitHub</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE-SCOPE.md">License scope</a> · <a href="https://github.com/Divyansh151005/Temporal-Hypergraph-Engine/discussions">Discussions</a></sub></p>
