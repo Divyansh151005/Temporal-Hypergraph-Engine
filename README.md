@@ -18,7 +18,7 @@
 [![Rust 2021](https://img.shields.io/badge/rust-2021%20edition-orange.svg?logo=rust)](https://doc.rust-lang.org/edition-guide/rust-2021/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%E2%80%933.13-3776AB.svg?logo=python&logoColor=white)](https://pypi.org/project/hypergraph-engine-native/)
 
-[**Live demo**](https://temporal-hypergraph-web.onrender.com/) · [**Try it**](#-try-it) · [**Quickstart**](#-quickstart) · [**Benchmarks**](#-benchmarks) · [**Architecture**](#-architecture) · [**Whitepaper**](docs/GTM_Whitepaper_Metrics.md) · [**Docs**](#-documentation) · [**License**](#-licensing-and-commercial-use)
+[**Live demo**](https://temporal-hypergraph-web.onrender.com/) · [**Try it**](#-try-it) · [**Quickstart**](#-quickstart) · [**Benchmarks**](#-benchmarks) · [**Architecture**](#-architecture) · [**Benchmark report**](docs/PHASE3_BENCHMARK_REPORT.md) · [**Docs**](#-documentation) · [**License**](#-licensing-and-commercial-use)
 
 </div>
 
@@ -27,36 +27,36 @@
 <table>
 <tr>
 <td align="center" width="33%">
-<h2>0%</h2>
-<b>stale facts</b> in multi-hop retrieval<br/>
-<sub>vs 45.1% for Graph RAG and 52.5% for Vector RAG</sub>
+<h2>0.000</h2>
+<b>Track 5 stale-fact rate</b><br/>
+<sub><code>thg_grpc_tcp</code>, n=21, HEAD overlap matcher; mem0 stale 0.762</sub>
 </td>
 <td align="center" width="33%">
-<h2>7.8×</h2>
-<b>faster</b> than a temporal property graph<br/>
-<sub>0.53 ms vs 4.13 ms p50, identical accuracy</sub>
+<h2>22.7×</h2>
+<b>faster Track 6 p50</b> than indexed FalkorDBLite<br/>
+<sub>0.107 ms vs 2.430 ms, same F1 0.187 and recall 0.748</sub>
 </td>
 <td align="center" width="33%">
-<h2>7.2×</h2>
-<b>more facts recalled</b> than Vector RAG<br/>
-<sub>62.2% vs 8.6% at a matched token budget</sub>
+<h2>0.917</h2>
+<b>Track 2 LongMemEval Judge</b><br/>
+<sub>11/12, ties <code>full_context</code></sub>
 </td>
 </tr>
 <tr>
 <td align="center">
-<h2>375 ns</h2>
-<b>p99 snapshot acquire</b> under a heavy writer<br/>
-<sub>vs 48.9 ms for an <code>RwLock</code> (64 readers)</sub>
+<h2>96,085/s</h2>
+<b>clean 10M memory-bulk ingest</b><br/>
+<sub>Colab 2 vCPU / 12 GiB, 104.1 s, 3.18 GiB RSS</sub>
 </td>
 <td align="center">
-<h2>10M</h2>
-<b>hyperedges ingested in 85.6 s</b><br/>
-<sub>117K/s sustained, 227K/s peak, 3.2 GiB RSS</sub>
+<h2>+51.9 MiB</h2>
+<b>soak file-backed RSS growth</b><br/>
+<sub>vs +630.2 MiB on v2.0.1; kv_records 1,600 → 130</sub>
 </td>
 </tr>
 </table>
 
-<div align="center"><sub>Measured offline with no LLM calls. Sources: <a href="docs/GTM_Whitepaper_Metrics.md">Phase 7 whitepaper</a> (Apple M3) and <a href="results/extreme_scale/">Kaggle extreme-scale run</a> (Tesla T4 instance). Methodology and limitations below.</sub></div>
+<div align="center"><sub>Measured from <a href="docs/PHASE3_BENCHMARK_REPORT.md">docs/PHASE3_BENCHMARK_REPORT.md</a> and <a href="docs/LAUNCH_POST.md">docs/LAUNCH_POST.md</a>. Hardware labels stay separated. Older Apple M3 and Nov 10 Kaggle figures are retired.</sub></div>
 
 ---
 
@@ -86,156 +86,73 @@ Temporal Hypergraph Engine stores knowledge as **time-bounded N-ary hyperedges**
 
 ## 📊 Benchmarks
 
-Every workload is seeded and offline: no LLM or network calls during measurement. All contenders share one embedder, one tokenizer (`o200k_base`), the same seed entities and the same query plan. Full tables and methodology: **[docs/GTM_Whitepaper_Metrics.md](docs/GTM_Whitepaper_Metrics.md)**.
+Every number below is copied from [docs/PHASE3_BENCHMARK_REPORT.md](docs/PHASE3_BENCHMARK_REPORT.md). Hardware labels stay separated. Track 6 is a local storage microbench. Track 5 is bitemporal smoke, n=21. Conversational / public smoke used unified `hybrid_k24_b2000` retrieval (`seed_mode=hybrid`, `token_budget=2000`, `top_k=24`).
 
-### 1. Retrieval accuracy: Graph RAG and Vector RAG
+### Track 6 storage-layer table
 
-12,000 entities, 60,000 temporal facts (25,572 superseded or closed), 1,000 multi-hop questions about past dates where an outdated fact is usually a live distractor. Embedder: `all-MiniLM-L6-v2`. Hardware: Apple M3.
-
-| Contender | p50 | p99 | Context tokens | Fact recall | Full-chain recall | F1 | Stale-fact rate |
+| Backend | F1 | Recall | Stale | p50 ms | p95 ms | p99 ms | Jaccard vs networkx_temporal |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| ⚡ **Temporal Hypergraph (PyO3)** | **0.530 ms** | **11.1 ms** | 666 | **62.2%** | **36.2%** | **0.162** | **0.0%** |
-| NetworkX property graph, temporal filter | 4.126 ms | 79.1 ms | 666 | 62.3% | 36.3% | 0.162 | 0.0% |
-| NetworkX property graph, naive BFS (Graph RAG) | 5.082 ms | 78.8 ms | 689 | 49.0% | 11.8% | 0.118 | 45.1% |
-| FAISS exact, k=5 (Vector RAG) | 0.598 ms | 3.25 ms | 403 | 6.9% | 0.7% | 0.015 | 52.9% |
-| FAISS exact, token-matched k=8 (Vector RAG) | 0.472 ms | 2.96 ms | 656 | 8.6% | 1.4% | 0.012 | 52.5% |
+| **thg_pyo3** | **0.187** | **0.748** | **0.000** | **0.107** | **0.470** | **1.138** | 0.992 |
+| thg_grpc_tcp | 0.187 | 0.748 | 0.000 | 0.229 | 0.388 | 0.463 | 0.992 |
+| thg_grpc_uds | 0.187 | 0.748 | 0.000 | 0.196 | 0.356 | 0.428 | 0.992 |
+| falkor | 0.187 | 0.748 | 0.000 | 2.430 | 19.996 | 22.644 | 1.000 |
+| networkx_temporal | 0.187 | 0.748 | 0.000 | 0.232 | 2.082 | 3.137 | 1.000 |
+| networkx | 0.127 | 0.552 | 0.525 | 0.357 | 2.654 | 3.918 | 0.211 |
+| faiss | 0.035 | 0.140 | 0.510 | 0.091 | 0.111 | 0.127 | 0.076 |
+| faiss_hnsw | 0.030 | 0.120 | 0.513 | 0.059 | 0.085 | 0.124 | 0.075 |
+| bm25_dense | 0.035 | 0.140 | 0.510 | 0.185 | 0.555 | 1.119 | 0.076 |
 
-<p align="center"><img src="docs/img/phase7/competitor_comparison.png" alt="Retrieval latency and fact recall against stale-fact rate for each contender" width="900"/></p>
+Latency ratios `falkor / thg_pyo3`: p50 `2.430/0.107 = 22.7×`, p95 `19.996/0.470 = 42.5×`, p99 `22.644/1.138 = 19.9×`. FAISS exact and FAISS HNSW are faster on p50 and much less accurate. LanceDB did not run. Track 6 is storage-layer / oracle-seed and is not a Tracks 1–5 headline.
 
-How the hypergraph compares with each baseline:
+### Track 5 bitemporal table
 
-| Baseline | Hypergraph faster (p50) | Recall gain | Recall ratio | Stale facts removed |
-|---|---:|---:|---:|---:|
-| Property graph, naive BFS | **9.6×** | +13.2 pts | 1.3× | −45.1 pts |
-| Property graph, temporal filter | **7.8×** | −0.1 pts | 1.0× | — |
-| FAISS exact, k=5 | 1.1× | +55.3 pts | **9.1×** | −52.9 pts |
-| FAISS exact, token-matched k=8 | 0.9× | +53.6 pts | **7.2×** | −52.5 pts |
+| Backend | n scored | F1 | Judge | exact_prefix | paraphrase | stale | mean_context_tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| thg_grpc_tcp | 21 | 0.375 | 0.381 | 0.000 | 0.000 | 0.000 | **226.5** |
+| mem0 | 21 | 0.383 | 0.429 | 0.000 | 0.800 | 0.762 | 95.4 |
+| cognee | 21 | 0.397 | 0.333 | 0.000 | 1.000 | 0.333 | 29.9 |
+| graphiti | 21 | 0.231 | 0.095 | 0.000 | 0.000 | 0.238 | 99.1 |
+| hybrid_rag | 21 | 0.378 | 0.381 | 0.000 | 0.000 | 0.762 | 56.3 |
+| full_context | 21 | 0.524 | 0.524 | 0.000 | 0.000 | 0.762 | 329.0 |
 
-> [!NOTE]
-> The temporal property graph applies the same validity filter and returns the same facts (mean Jaccard 0.983), so accuracy is identical by construction; that row isolates **engine speed**. Exact FAISS is slightly faster per query at small scale but recalls under a tenth of the facts. Hypergraph latency includes the PyO3 boundary and Python result conversion.
+Published `stale_fact_rate` uses HEAD `_overlap_fact` matching. Token counts are tiktoken `o200k_base`. `thg_pyo3` scored 15 of 21 items: F1 0.299, Judge 0.333, stale 0.000, mean context 285.0 tokens.
 
-### 2. Lock-free reads under a heavy writer
+### Tracks 1–4 retrieval
 
-N reader threads run 3-hop traversals over a 1,000,000-hyperedge graph while one writer inserts 1,024-edge batches back to back, unthrottled. The control runs the same workload over a conventional `RwLock`-protected graph. Hardware: Apple M3, 8 cores.
+| Track | Backend | F1 | Judge | Cat 5 |
+|---|---|---:|---:|---:|
+| 1 | thg_pyo3 | 0.198 | 0.400 | 1.000 |
+| 1 | mem0 | 0.221 | 0.400 | 1.000 |
+| 1 | cognee | 0.194 | 0.250 | 0.750 |
+| 2 | thg_pyo3 | 0.506 | 0.917 | — |
+| 2 | full_context | 0.554 | 0.917 | — |
+| 3 | thg_pyo3 | 0.267 | 0.500 | — |
+| 3 | hybrid_rag | 0.326 | 0.600 | — |
+| 4 | thg_pyo3 | 0.079 | 0.050 | — |
+| 4 | hybrid_rag | 0.217 | 0.750 | — |
+| 4 | full_context | 0.244 | 0.950 | — |
 
-| Readers | ArcSwap reads/s | RwLock reads/s | ArcSwap read p99 | RwLock read p99 | **ArcSwap acquire p99** | RwLock acquire p99 |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 741/s | 89/s | 25.25 ms | 45.78 ms | **916 ns** | 45.19 ms |
-| 8 | **14.8K/s** | 998/s | **3.46 ms** | 40.83 ms | **375 ns** | 40.01 ms |
-| 16 | 16.2K/s | 3.9K/s | 15.40 ms | 37.32 ms | **416 ns** | 36.08 ms |
-| 32 | 19.9K/s | 3.8K/s | 29.21 ms | 48.56 ms | **416 ns** | 44.70 ms |
-| 64 | 21.0K/s | 10.1K/s | 64.39 ms | 66.58 ms | **375 ns** | 48.89 ms |
+Track 2 Judge is `11/12`. Track 4 unified Judge is `0.050` (`1/20`).
 
-<p align="center"><img src="docs/img/phase7/concurrency_scaling.png" alt="Read latency, read throughput and snapshot acquire latency against reader count" width="900"/></p>
+### Track 0 (Colab 2 vCPU / 12 GiB T4)
 
-At 8 readers, ArcSwap delivers **14.8× the read throughput** and **11.8× lower read p99** than the `RwLock` control, and snapshot acquisition stays at a flat **~400 ns** at every reader count. The writer's cost to read p99 falls from +127.8% at 8 readers to +14.1% at 64, versus +2155% for the lock at 8 readers.
+| Result | Value |
+|---|---|
+| Clean `a4768ab` 10M memory-bulk | **104.1 s**, **96,085 edges/s**, **3.18 GiB** RSS |
+| Clean `a4768ab` 10M wal-buffered-bulk | **108.1 s**, **92,507 edges/s**, **3.71 GiB** RSS |
+| 100K / 500K (`d4a4a90`) | hypergraph p50 **3.664 ms**, stale **0.0** vs `networkx_temporal` p50 **25.413 ms** |
+| 500-iter Qwen2.5-1.5B soak | file-backed RSS **+630.2 → +51.9 MiB**, kv_records **1,600 → 130**, 0 mismatches |
 
-<details>
-<summary><b>Steady-state writer (throttled to 10K edges/s)</b></summary>
-
-| Readers | Writer throughput | ArcSwap read p99 | Read-p99 overhead from writer |
-|---:|---:|---:|---:|
-| 1 | 10.0K/s | 409.9 µs | +4.2% |
-| 8 | 10.0K/s | 1.80 ms | +25.6% |
-| 16 | 10.0K/s | 11.80 ms | +8.7% |
-| 32 | 9.8K/s | 28.43 ms | +10.7% |
-| 64 | 5.5K/s | 63.60 ms | +9.2% |
-
-Above 8 readers, latency also rises from CPU time-slicing on this 8-core machine; that affects both designs equally and is not lock contention.
-
-</details>
-
-### 3. Ingest and durability
-
-Synthetic temporal hyperedges (arity 2 to 4, 32 event types, 10% with a closed validity window) over 2,000,000 entities with power-law popularity skew. Batches of 65,536 edges; data generation is off the timed path. Hardware: Apple M3, 8 GiB RAM.
-
-| Durability mode | Survives | Throughput (in RAM) | Peak (1 s) | Single-write p50 / p99 | Heap per 1M edges | WAL on disk |
-|---|---|---:|---:|---:|---:|---:|
-| `memory` | — | **200.0K/s** | **313.6K/s** | 26.0 µs / 2.21 ms | 322 MiB | n/a |
-| `wal-buffered` | Process crash | 138.7K/s | 306.6K/s | 28.8 µs / 2.30 ms | 310 MiB | 487 MiB |
-| `wal-fsync` | Power loss | 230.1K/s (1M edges) | 246.9K/s | 5.68 ms / 46.86 ms | 472 MiB | 185 MiB |
-
-On the 8 GiB M3 the in-memory runs stopped at about 3M edges when the OS began paging; the harness stops rather than report swap-bound throughput. The 10M-edge run below was done on a larger machine.
+`v2.0.1` ArcSwap readers-only p99 rises from `449.023 µs` at 1 reader to `125435.903 µs` at 64 readers because those threads oversubscribe the 2-vCPU Colab host.
 
 <details>
-<summary><b>Memory growth during ingest</b></summary>
-<p align="center"><img src="docs/img/phase7/memory_growth.png" alt="Heap and RSS against edges ingested for each durability mode" width="720"/></p>
-</details>
+<summary><b>Limitations</b></summary>
 
-### 4. Extreme scale (Kaggle, Tesla T4 instance)
-
-4-vCPU Intel Xeon @ 2.0 GHz, 32 GB RAM, Tesla T4 16 GB. Ingest and retrieval run on the CPU; the soak test runs vLLM on the T4. Raw output: [`results/extreme_scale/`](results/extreme_scale/).
-
-| Benchmark | Workload | Result |
-|---|---|---|
-| **10M-edge ingest** | 10,000,000 hyperedges over 2M nodes, in memory | **85.6 s**, ~117K edges/s sustained, **227K/s peak**, 3.21 GiB peak RSS, 0 failed inserts |
-| **Temporal retrieval** | 100K entities, 500K facts, 1,000 three-hop questions | **2.95 ms p50**, **8.0×** faster than temporal NetworkX, **9.4×** faster than naive BFS, **0% stale facts** |
-| **vLLM soak** | Qwen2.5-1.5B, 500 generations, a 32-block offload/restore every 10 | **1,600 blocks bit-exact**, 0 leftover, **+0 B VRAM**, +0.2 MiB anonymous heap |
-
-<details>
-<summary><b>Full 100K-entity retrieval table</b> (hashing embedder)</summary>
-
-| Contender | p50 | p99 | Recall | F1 | Stale-fact rate |
-|---|---:|---:|---:|---:|---:|
-| ⚡ **Temporal Hypergraph** | **2.95 ms** | **119 ms** | **51.3%** | **0.125** | **0.0%** |
-| NetworkX, temporal filter | 23.7 ms | 583 ms | 51.4% | 0.125 | 0.0% |
-| NetworkX, naive BFS | 27.8 ms | 607 ms | 31.6% | 0.071 | 47.7% |
-| FAISS exact, k=5 | 21.9 ms | 26.2 ms | 0.7% | 0.001 | 48.8% |
-| FAISS exact, k=12 | 21.7 ms | 24.5 ms | 0.9% | 0.001 | 50.2% |
-
-Absolute F1 is low because the graph contenders return a fixed context of up to 16 facts for questions with two gold facts, which caps precision at 12.5%. Recall and stale-fact rate are the metrics that matter for RAG context quality.
-
-</details>
-
-> [!NOTE]
-> **Memory behavior.** Append-only segment storage uses file-backed pages. During the soak, resident memory grew by 618 MiB of file-backed pages, matching the 630 MiB of KV data appended, while anonymous heap grew by 0.2 MiB and VRAM by 0 B. Segment compaction reclaims dead KV records when live bytes fall below half of stored bytes and dead bytes exceed the configured floor.
-
-### 5. Scaling with dataset size
-
-| Entities | Facts | ⚡ Hypergraph | NetworkX naive | NetworkX temporal | FAISS k=5 | FAISS token-matched |
-|---:|---:|---:|---:|---:|---:|---:|
-| 10,000 | 50,000 | **0.504 ms** | 4.348 ms | 4.335 ms | 0.374 ms | 0.303 ms |
-| 50,000 | 250,000 | **1.938 ms** | 15.0 ms | 13.6 ms | 2.364 ms | 2.678 ms |
-| 100,000 | 500,000 | **8.670 ms** | 76.7 ms | 52.1 ms | 6.155 ms | 5.207 ms |
-
-<p align="center"><img src="docs/img/phase7/competitor_sweep.png" alt="p50 retrieval latency against dataset size for each contender" width="640"/></p>
-
-The hypergraph stays **6 to 9× ahead** of the graph baselines as the dataset grows 10×, and within the same order of magnitude as exact vector search while returning temporally correct, multi-hop context. (Sweep run on the M3 with a hashing embedder; the Kaggle run above used a different machine.)
-
-<details>
-<summary><b>Methodology, fairness and limitations</b></summary>
-
-- **Offline and deterministic.** Every workload is seeded; no LLM or network calls happen during measurement.
-- **Same inputs for every contender.** One embedder, one tokenizer and one rendering of facts into context text. Graph contenders get the same seed entities (oracle entity linking) and the same query plan.
-- **Strong baselines.** The property graph reifies N-ary facts as event nodes with `valid_from`/`valid_to` properties, the standard Neo4j modelling, and its temporal variant applies the same validity filter as the engine. The vector baseline uses exact (brute-force) cosine search, so approximate-index recall loss does not penalise it.
-- **Retrieval budget.** Graph contenders return the top 16 facts among those they reach; the vector contender returns the top 5 chunks, plus a token-matched k whose median context is at least the hypergraph's.
-- **Latency** is in-process time of the retrieval call only; query embedding happens outside the timed region for every contender.
-- **Limitations.** The data is synthetic and template-generated. Baselines are an in-process NetworkX property graph and exact FAISS, not Neo4j or a hosted vector database; network hops to a hosted service would add to their latency. Read p99 sits well above p50 because of snapshot reclamation on the read path and copy-on-write publish cost on large graphs; both are documented engineering notes in the whitepaper.
-
-</details>
-
-<details>
-<summary><b>Reproduce every number</b></summary>
-
-```bash
-pip install -r benchmarks/requirements.txt
-(cd crates/pyo3-bindings && maturin develop --release)
-
-cargo bench -p thg-benchmarks --bench scale_stress -- \
-  --edges 10000000 --modes memory,wal-buffered,wal-fsync --fsync-edges 1000000 \
-  --out results/phase7/scale_stress.json
-cargo bench -p thg-benchmarks --bench concurrency_scaling -- \
-  --readers 1,8,16,32,64 --duration-secs 10 --preload 1000000 \
-  --out results/phase7/concurrency.json
-python -m hypergraph_evaluation.competitor_bench \
-  --entities 12000 --facts 60000 --queries 1000 --hops 3 --top-k 16 \
-  --embedder minilm --vector-backend faiss --out results/phase7/competitor.json
-python -m hypergraph_evaluation.competitor_bench --scale-sweep 10000,50000,100000 \
-  --embedder hashing --queries 500 --out results/phase7/competitor_sweep.json
-python benchmarks/gtm_report.py --in results/phase7 --out docs/GTM_Whitepaper_Metrics.md
-```
-
-The Kaggle extreme-scale job lives in [`kaggle_extreme_tests/`](kaggle_extreme_tests/).
+- Smoke sample sizes: Track 2 `n=12`, Tracks 1/3/4 `n=20`, Track 5 `n=21`.
+- Track 4 dense encyclopedic extraction is unstable.
+- Track 3 `load_beam` does not mark `1-0 / 1-1 / 2-0 / 2-1` as `unanswerable`.
+- Colab 2-vCPU reader p99 climbs at 16–64 threads.
+- Track 5 `d4a4a90` prefix-only matching previously reported competitor stale `0.000`.
 
 </details>
 
@@ -437,7 +354,7 @@ assert offloader.prefetch_kv_block(key, restored) and torch.equal(restored, bloc
 offloader.close()
 ```
 
-On a Tesla T4 soak of Qwen2.5-1.5B (500 generations, a 32-block offload/restore every 10), **1,600 blocks** came back bit-exact, with **+0 B VRAM** and **+0.2 MiB** anonymous heap. Resident memory grew by **+618 MiB** of file-backed pages, matching the KV data appended to the segments. The offloader is not yet registered as a vLLM KV connector; you call it from your own serving code. Connector registration is the next milestone. Design: [docs/04-vllm-kv-offloader.txt](docs/04-vllm-kv-offloader.txt).
+On the Colab Track 0 soak of Qwen2.5-1.5B (500 iterations), file-backed RSS growth fell from **+630.2 MiB** on v2.0.1 to **+51.9 MiB**, kv_records fell from **1,600** to **130**, and mismatches stayed **0**. The offloader is not yet registered as a vLLM KV connector; you call it from your own serving code. Connector registration is the next milestone. Design: [docs/04-vllm-kv-offloader.txt](docs/04-vllm-kv-offloader.txt).
 
 ## 🗺 Roadmap
 
@@ -493,7 +410,9 @@ On macOS, see the [local development guide](docs/07-mac-local-development-guide.
 5. [Extraction benchmarks](docs/05-extraction-benchmarks.txt)
 6. [Test and validation plan](docs/06-test-and-validation-plan.txt)
 7. [macOS local development guide](docs/07-mac-local-development-guide.txt)
-8. [Performance and competitor metrics (whitepaper)](docs/GTM_Whitepaper_Metrics.md)
+8. [Phase 3 benchmark report](docs/PHASE3_BENCHMARK_REPORT.md)
+9. [Launch post](docs/LAUNCH_POST.md)
+10. [Performance and competitor metrics (historical whitepaper)](docs/GTM_Whitepaper_Metrics.md)
 
 ## 📜 Licensing and commercial use
 

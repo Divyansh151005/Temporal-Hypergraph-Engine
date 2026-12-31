@@ -63,11 +63,11 @@ Track 3 BEAM `n=20`:
 
 Track 5 bitemporal `n=21`:
 
-| Backend | F1 | Judge | exact_prefix | paraphrase | stale |
-|---|---|---|---|---|---|
-| thg_grpc_tcp | 0.375 | 0.381 | 0.000 | 0.000 | 0.000 |
-| mem0 | 0.383 | 0.429 | 0.000 | 0.800 | 0.762 |
-| cognee | 0.397 | 0.333 | 0.000 | 1.000 | 0.333 |
+| Backend | F1 | Judge | exact_prefix | paraphrase | stale | mean_context_tokens |
+|---|---|---|---|---|---|---|
+| thg_grpc_tcp | 0.375 | 0.381 | 0.000 | 0.000 | 0.000 | 226.5 |
+| mem0 | 0.383 | 0.429 | 0.000 | 0.800 | 0.762 | 95.4 |
+| cognee | 0.397 | 0.333 | 0.000 | 1.000 | 0.333 | 29.9 |
 
 Ingest vs extract `call×` is competitor ingest calls divided by THG extract calls:
 
